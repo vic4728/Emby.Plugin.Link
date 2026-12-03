@@ -6,7 +6,7 @@
     <AssemblyName>Emby.Plugin.Link</AssemblyName>
     <RootNamespace>Emby.Plugin.Link</RootNamespace>
     <Version>1.1.0.1</Version>
-    <Description>Emby 媒体库联动插件：事件推送 + 回调控制（类 ETK 通信桥）</Description>
+    <Description>Emby 媒体库联动插件：事件推送 + 回调控制 + VICETK NFO 元数据体系</Description>
     <PackageTags>emby;plugin;link;</PackageTags>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
   </PropertyGroup>
