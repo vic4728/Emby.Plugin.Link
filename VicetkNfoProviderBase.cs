@@ -21,7 +21,7 @@ namespace Emby.Plugin.Link
 {
     /// <summary>
     /// VICETK NFO 元数据提供器（核心实现，通用解析逻辑）。
-    /// 对齐 ETK MediaInfo Bridge 的用户可见行为：出现在媒体库"获取器"下拉中，
+    /// 以 "VICETK NFO" 注册为 Emby 元数据提供器，出现在媒体库"获取器"下拉中，
     /// 数据源为 VICETK 刮削落盘的标准 Kodi 格式 NFO（plot/actor/tmdbid/海报）。
     /// </summary>
     public abstract class VicetkNfoProviderBase
@@ -35,7 +35,7 @@ namespace Emby.Plugin.Link
 
         public virtual string Name => "VICETK NFO";
 
-        // 排在 TheMovieDb 之前，本地 NFO 优先（对齐 ETK 的 -1000 强制优先策略）
+        // 排在 TheMovieDb 之前：本地 NFO 是已确认的准确数据，优先采用
         public int Order => -100;
 
         /// <summary>

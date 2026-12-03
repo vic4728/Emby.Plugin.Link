@@ -1,6 +1,6 @@
 # Emby.Plugin.Link — Emby 媒体库联动插件
 
-类 ETK 通信桥：装在 Emby 进程内的插件，向上联动外部服务提供 **媒体库事件推送** 与 **联动回调控制** 两条通道，全面替代 Webhook 方案。
+Emby 媒体库联动通信桥：装在 Emby 进程内的插件，向上联动外部服务提供 **媒体库事件推送** 与 **联动回调控制** 两条通道，全面替代 Webhook 方案。
 
 ## 架构
 
@@ -13,7 +13,7 @@
                                                     ▼
                                              ┌──────────────┐
                                              │  联动服务     │
-                                             │ (ETK 类后端)  │
+                                             │ (联动服务后端) │
                                              └──────────────┘
 ```
 
@@ -27,7 +27,7 @@
 
 ### VICETK NFO 元数据体系（1.0.2.0+）
 
-对齐 ETK MediaInfo Bridge 的用户可见能力——插件以 "VICETK NFO" 名义注册为 Emby 元数据提供器，出现在媒体库设置的三处下拉中：
+插件以 "VICETK NFO" 名义注册为 Emby 元数据提供器，出现在媒体库设置的三处下拉中：
 
 | 位置 | 接口 | 作用 |
 |------|------|------|
@@ -35,9 +35,9 @@
 | 元数据读取器 | `ILocalMetadataProvider`（四子类，优先于官方 Nfo） | 媒体库扫描时读取 `.nfo` |
 | 元数据保存器 | `IMetadataSaver`（四子类） | **保护性写入，防覆写**：NFO 已存在且非用户显式编辑（自动导入/下载触发）→ 拒绝写入，保留 VICETK 中文化数据；用户编辑 → XmlDocument DOM 合并，仅更新编辑字段，actor/tmdbid/VICETK 节点原样保留；NFO 不存在 → 全新 Kodi 格式（`lockdata=true`）。原子写入 + `.vicetk_bak` 备份 |
 
-数据源适配：ETK 经 HTTP 查 ETK 服务端；VICETK 无对应 API，但 `write_nfo:true` 已把刮削成果（标准 Kodi NFO + 海报）落盘到媒体目录，故直接读本地 NFO。
+数据源适配：VICETK 无元数据查询 API，但 `write_nfo:true` 已把刮削成果（标准 Kodi NFO + 海报）落盘到媒体目录，故直接读本地 NFO。
 
-### 自动部署（1.0.1.0+，类 ETK Docker Socket 方案）
+### 自动部署（1.0.1.0+，Docker Socket 方案）
 
 配套 link-service（与 Emby 同宿主机，挂载 `docker.sock`）零手动完成：定位 Emby 容器 → 旧 DLL 备份 `.bak` → `put_archive` 写入 → 容器重启 → 轮询 `/Plugins` 确认加载 → REST 回写配置 → ping 验证。SSH 仅为跨机场景的可选通道。
 
@@ -77,7 +77,7 @@ docker exec link-service python3 /app/link_service.py install \
 
 ## 安装
 
-### 方式一：一键自动安装（推荐，类 ETK 自动部署）
+### 方式一：一键自动安装（推荐）
 
 配套联动服务端 `link-service/link_service.py`（Python 3.8+，零第三方依赖）：
 
