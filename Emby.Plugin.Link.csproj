@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>8.0</LangVersion>
+    <AssemblyName>Emby.Plugin.Link</AssemblyName>
+    <RootNamespace>Emby.Plugin.Link</RootNamespace>
+    <Version>1.1.0.1</Version>
+    <Description>Emby 媒体库联动插件：事件推送 + 回调控制（类 ETK 通信桥）</Description>
+    <PackageTags>emby;plugin;link;</PackageTags>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MediaBrowser.Server.Core" Version="4.8.5" />
+    <!-- 编译期引用：HttpRequestOptions.RequestContent 为 ReadOnlyMemory<char>。
+         Emby Server 4.8+ 运行时自带 System.Memory，故排除运行时复制以保持单 DLL。 -->
+    <PackageReference Include="System.Memory" Version="4.5.5" ExcludeAssets="runtime" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Remove="Configuration\configPage.html" />
+    <None Remove="Configuration\config.js" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Configuration\configPage.html" />
+    <EmbeddedResource Include="Configuration\config.js" />
+  </ItemGroup>
+
+</Project>

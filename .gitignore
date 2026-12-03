@@ -1,0 +1,5 @@
+bin/
+obj/
+tools_*.dll
+*.user
+.vs/
