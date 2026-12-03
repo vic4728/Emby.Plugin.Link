@@ -132,3 +132,11 @@ dotnet build -c Release
 - SDK 基准为 Emby 4.8（`MediaBrowser.Server.Core 4.8.5`）；Emby 4.9/beta 与 Jellyfin 未验证。
 - `refresh` 指令调用 `IProviderManager.RefreshFullItem`（已按 4.8.5 DLL 元数据核实签名），大条目刷新耗时随媒体信息探测增长，已设为后台异步执行。
 - 事件队列在 Emby 异常退出时可能丢失最后一次未推送批次，联动服务应依赖 `reconcile` 对账兜底。
+
+## 分支工作流说明
+
+本仓库遵循 PR 工作流：
+1. 功能开发在 `feat/*` 分支进行，不直接推送 main
+2. 提交信息格式：`<type>: <what>`，描述体说明 what/why/verify
+3. 定期 `git fetch origin && git rebase origin/main` 保持与主分支同步
+4. PR 合入 main 后删除功能分支
