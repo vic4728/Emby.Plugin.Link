@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build (Release)
+        run: dotnet build -c Release
+      - name: Verify DLL output
+        run: |
+          test -f bin/Release/Emby.Plugin.Link.dll
+          echo "DLL 构建成功: $(du -h bin/Release/Emby.Plugin.Link.dll | cut -f1)"
