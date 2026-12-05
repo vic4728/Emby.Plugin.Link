@@ -1,5 +1,10 @@
 # T02 真机验收清单（放行后照单执行）
 
+> ⚠ **令牌形态铁律（T02 真机四形态实测）**：VICETK `/api/emby/mediaInfo` **只认 `?token=` query 参数**；
+> `X-Link-Token` 头、`Authorization: Bearer` 头一律 `{"error":"token 无效"}` 拒绝（VICETK 侧日志 `✗ 拒绝请求：URL 未带 token`）。
+> 任何直调该端点的代码（插件 `GetMediaInfoAsync` / Go 侧 / curl 取证）必须用 query 形态。
+> 注意与**我们自己**的 `/api/link/*`（认 `X-Link-Token` 头）形态相反，两套端点各归各。
+
 > 前置：本清单由 t01-skeleton 于 commit `4c81852` 后整理，rev2 按 team-lead 指示修订
 > （Go 侧 `/api/emby/mediaInfo` 已由 p0-harmony 实现，等窗口部署；stub 方案已否决）。
 > 环境约束：**未收到 team-lead 放行信号前，不 `docker restart emby`、不往 `/config/plugins/` 放任何文件。**
