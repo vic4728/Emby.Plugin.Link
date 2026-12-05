@@ -64,6 +64,16 @@ namespace Emby.Plugin.Link
                 ? MergeIntoExisting(path, item, cancellationToken)
                 : BuildFullNfo(item);
 
+            // 内容未变就不落盘。写 NFO 会改 mtime → Emby 库监控发现父目录变化 →
+            // 再刷新条目 → 再次 MetadataEdit → 又写 NFO …… 形成 60 秒一轮的自激回环
+            // （2026-12-06 现场：国际机场 4 部每分钟被刷新一次，每次 4×20s TMDB 超时，
+            //  并且每次刷新都重新推一条 library.new）。合并是幂等的，比较内容即可断环。
+            if (exists && ContentEquals(path, xml))
+            {
+                Logger.Info("VICETK NFO 内容未变化，跳过写入（避免 mtime 触发库监控回环）: {0}", path);
+                return;
+            }
+
             // 原子写入（临时文件 + File.Replace / File.Move）
             var tmp = path + ".vicetk_tmp";
             var encoding = new UTF8Encoding(true); // 带 BOM，与 VICETK 产物一致
@@ -81,6 +91,32 @@ namespace Emby.Plugin.Link
 
             Logger.Info("VICETK NFO 已写入: {0} (模式: {1})", path,
                 exists ? "保护性合并(用户编辑)" : "全新写入");
+        }
+
+        /// <summary>现有 NFO 与新内容是否等价（忽略 BOM / 行尾 / 末尾空白差异）。</summary>
+        private static bool ContentEquals(string path, string xml)
+        {
+            try
+            {
+                var old = File.ReadAllText(path, Encoding.UTF8);
+                return Normalize(old) == Normalize(xml);
+            }
+            catch (IOException)
+            {
+                return false; // 读不了就当有差异，按原逻辑写
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
+        private static string Normalize(string s)
+        {
+            return (s ?? string.Empty)
+                .TrimStart('\uFEFF')
+                .Replace("\r\n", "\n")
+                .TrimEnd();
         }
 
         /// <summary>由 Emby 调用 Save 前经 IsEnabledFor 传递；保存器接口无此参数透传，用字段暂存。</summary>

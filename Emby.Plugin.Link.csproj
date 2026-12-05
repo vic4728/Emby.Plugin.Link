@@ -5,7 +5,7 @@
     <LangVersion>8.0</LangVersion>
     <AssemblyName>Emby.Plugin.Link</AssemblyName>
     <RootNamespace>Emby.Plugin.Link</RootNamespace>
-    <Version>1.2.0.0</Version>
+    <Version>1.2.2.0</Version>
     <Description>Emby 媒体库联动插件：事件推送 + 回调控制 + VICETK NFO 元数据体系</Description>
     <PackageTags>emby;plugin;link;</PackageTags>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
