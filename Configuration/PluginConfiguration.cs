@@ -18,6 +18,12 @@ namespace Emby.Plugin.Link.Configuration
             EnableHarmonyPatches = true;
             AllowEmbyOnlineScrape = true;
             SuppressWindowSeconds = 5;
+            VicetkUrl = string.Empty;
+            VicetkToken = string.Empty;
+            RestoreDelayEpisodeSeconds = 3;
+            RestoreDelayRootSeconds = 12;
+            RestoreConcurrency = 4;
+            AllowStreamDowngrade = false;
         }
 
         /// <summary>
@@ -69,5 +75,49 @@ namespace Emby.Plugin.Link.Configuration
         /// 注意与「自触发刷新抑制」的 30s 是两个不同 TTL，不能合并。
         /// </summary>
         public int SuppressWindowSeconds { get; set; }
+
+        /// <summary>
+        /// VICETK 媒体信息接口基地址（T02 回填通道专用），例如 http://192.168.1.10:5257。
+        /// **留空 = 整个自动回填功能静默禁用**（单库、未部署 VICETK 的用户零感知，不会打任何 Warning）。
+        /// 刻意与 <see cref="ServerUrl"/>（事件推送通道）分开：两条链路的令牌与地址可能不同，
+        /// 而且回填必须能被单独关掉而不影响事件推送。
+        /// </summary>
+        public string VicetkUrl { get; set; }
+
+        /// <summary>
+        /// VICETK 媒体信息接口令牌（随 X-Link-Token 头发送）。留空则不发送该头。
+        /// </summary>
+        public string VicetkToken { get; set; }
+
+        /// <summary>
+        /// 电影/分集回填延迟（秒，默认 3）。**这是唯一有现场验证的数字，不要随手改小。**
+        /// 语义：Emby 刷分集时会「清流 → ffprobe（strm 直链即使超时，3s 内也会落一个空结果）→ 落库」，
+        /// 3s 是「轨道已写（哪怕是空的）但还没被下一次刷新覆盖」的窗口。早了被覆盖，晚了用户已看到「无媒体信息」。
+        /// </summary>
+        public int RestoreDelayEpisodeSeconds { get; set; }
+
+        /// <summary>
+        /// 剧集根（Series）/季（Season）/合集（BoxSet）回填延迟（秒，默认 12）。
+        /// 根级刷新是递归的，会向下带一串子项、各走一遍 ffprobe，12s 是串行探完一季的典型耗时。
+        /// </summary>
+        public int RestoreDelayRootSeconds { get; set; }
+
+        /// <summary>
+        /// 回填并发槽数（默认 4）。CD2/rclone 挂载的并发甜点是 4 路，再高互相抢带宽反而更慢。
+        /// 改这个值只在服务启动时生效（需要重启 Emby）。
+        /// </summary>
+        public int RestoreConcurrency { get; set; }
+
+        /// <summary>
+        /// 是否允许「用更少的流覆盖更多的流」（默认 **false**，H15 覆盖保护）。
+        ///
+        /// 背景：<c>SaveMediaStreams</c> 是覆盖语义，我们推 2 条会把 Emby 自己探到的 4 条
+        /// （含两条 PGSSUB 字幕）静默吃掉，用户在客户端直接选不到字幕且无任何报错。
+        /// 所以默认**不写**（等价于「维持 Emby 自己的探测结果」，不比合并差）。
+        ///
+        /// 注意：这个开关**只在「流数下降」那一行被读取**；其余四种情况无论开不开动作完全一致，
+        /// 勾上不代表「用探测结果覆盖一切」。
+        /// </summary>
+        public bool AllowStreamDowngrade { get; set; }
     }
 }

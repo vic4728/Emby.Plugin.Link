@@ -26,6 +26,7 @@ namespace Emby.Plugin.Link
 
         private LibraryManagerEventsHelper _eventsHelper;
         private ReconcileService _reconcileService;
+        private Media.MediaInfoRestoreService _restoreService;
 
         public ServerEntry(
             ILibraryManager libraryManager,
@@ -59,6 +60,7 @@ namespace Emby.Plugin.Link
             try
             {
                 ApplyGuardConfiguration(logger);
+                StartRestoreService(logger);
 
                 if (EnsureHarmonyLoaded(logger))
                 {
@@ -89,6 +91,21 @@ namespace Emby.Plugin.Link
                 }
             }
 
+            try
+            {
+                var restore = _restoreService;
+                _restoreService = null;
+                SingletonManager.Restore = null;
+                if (restore != null)
+                {
+                    restore.Dispose();
+                }
+            }
+            catch (Exception ex)
+            {
+                _logManager.GetLogger(GetType().ToString()).Error("Link: 停止回填服务失败: {0}", ex.Message);
+            }
+
             SingletonManager.Guard.ClearAll();
         }
 
@@ -109,11 +126,36 @@ namespace Emby.Plugin.Link
             SingletonManager.Link = Link.LinkClient.FromConfiguration(logger);
 
             logger.Info(
-                "Link: 配置就绪 版本={0} 补丁开关={1} 允许Emby联网刮削={2} 抑制窗口={3}s",
+                "Link: 配置就绪 版本={0} 补丁开关={1} 允许Emby联网刮削={2} 抑制窗口={3}s 回填=VicetkUrl:{4} 降级写入={5}",
                 Plugin.VersionString,
                 configuration.EnableHarmonyPatches,
                 configuration.AllowEmbyOnlineScrape,
-                guard.SuppressSeconds);
+                guard.SuppressSeconds,
+                string.IsNullOrWhiteSpace(configuration.VicetkUrl) ? "<未配置，禁用>" : configuration.VicetkUrl,
+                configuration.AllowStreamDowngrade);
+        }
+
+        /// <summary>
+        /// 启动媒体信息回填服务。**必须在 Harmony 补丁安装之前**调用 —— 安装补丁时会订阅
+        /// <c>RefreshItemInterceptor.Captured</c>，订阅方（<see cref="SingletonManager.Restore"/>）得先就位。
+        ///
+        /// 与 <c>EnableHarmonyPatches</c> **无关**：开关关掉时它照样 Start，只是永远收不到事件（空转）。
+        /// 这样把开关打开后不需要重启 Emby；而且单库用户（VicetkUrl 空）在这里就已经静默返回。
+        /// </summary>
+        /// <param name="logger">插件日志。</param>
+        private void StartRestoreService(ILogger logger)
+        {
+            try
+            {
+                var service = new Media.MediaInfoRestoreService(_libraryManager, _logManager, _jsonSerializer);
+                service.Start();
+                _restoreService = service;
+                SingletonManager.Restore = service;
+            }
+            catch (Exception ex)
+            {
+                logger.Error("Link: 回填服务启动失败（回填功能关闭，事件推送/Harmony 照常）: {0}", ex);
+            }
         }
 
         /// <summary>
@@ -145,16 +187,38 @@ namespace Emby.Plugin.Link
             var enablePatches = configuration == null || configuration.EnableHarmonyPatches;
 
             Patching.RefreshItemInterceptor.SetLogger(logger);
+
+            // 订阅回填触发器必须放在这里而不是 Run()：访问 RefreshItemInterceptor 会加载它身上的
+            // [HarmonyPatch] 特性类型，只有等 0Harmony 就绪之后才能碰。先减后加 = 幂等（防止重复订阅）。
+            try
+            {
+                Patching.RefreshItemInterceptor.Captured -= Media.MediaInfoRestoreService.OnCaptured;
+                Patching.RefreshItemInterceptor.Captured += Media.MediaInfoRestoreService.OnCaptured;
+            }
+            catch (Exception ex)
+            {
+                logger.Error("Link: 订阅回填触发器失败（回填功能关闭，其余照常）: {0}", ex);
+            }
+
             HarmonyBootstrap.Install(logger, enablePatches);
         }
 
         /// <summary>
-        /// 强类型卸载入口（Dispose 用）。
+        /// 强类型卸载入口（Dispose 用）。先退订回填触发器，再卸补丁。
         /// </summary>
         /// <param name="logger">插件日志。</param>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void UninstallPatchesNoInlining(ILogger logger)
         {
+            try
+            {
+                Patching.RefreshItemInterceptor.Captured -= Media.MediaInfoRestoreService.OnCaptured;
+            }
+            catch (Exception ex)
+            {
+                logger.Error("Link: 退订回填触发器失败: {0}", ex.Message);
+            }
+
             HarmonyBootstrap.Uninstall(logger);
         }
 

@@ -26,6 +26,7 @@
   <ItemGroup>
     <Compile Include="..\..\MediaInfo\MediaInfoRefreshGuard.cs" Link="Linked\MediaInfoRefreshGuard.cs" />
     <Compile Include="..\..\MediaInfo\RefreshActionClassifier.cs" Link="Linked\RefreshActionClassifier.cs" />
+    <Compile Include="..\..\MediaInfo\StreamWriteDecision.cs" Link="Linked\StreamWriteDecision.cs" />
   </ItemGroup>
 
 </Project>

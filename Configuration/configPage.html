@@ -92,6 +92,70 @@
                     </div>
                 </div>
 
+                <h2>媒体信息回填（Link 2.0）</h2>
+
+                <div class="inputContainer">
+                    <label class="inputLabel" for="txtVicetkUrl">VICETK 地址（媒体信息）</label>
+                    <input id="txtVicetkUrl" name="txtVicetkUrl" type="text" is="emby-input"
+                           class="txtVicetkUrl emby-input" label="VICETK 地址（媒体信息）"
+                           placeholder="http://192.168.1.10:5257" />
+                    <div class="fieldDescription">
+                        电影/分集刷新完后，插件向 {地址}/api/emby/mediaInfo 取「挂载真实文件路径」或「已探测缓存」，
+                        再用 Emby 自己的 ffprobe 写回轨道、时长、章节。<b>留空 = 关闭整个回填功能</b>。
+                    </div>
+                </div>
+
+                <div class="inputContainer">
+                    <label class="inputLabel" for="txtVicetkToken">VICETK 令牌（媒体信息）</label>
+                    <input id="txtVicetkToken" name="txtVicetkToken" type="text" is="emby-input"
+                           class="txtVicetkToken emby-input" label="VICETK 令牌（媒体信息）" />
+                    <div class="fieldDescription">随请求头 X-Link-Token 发送。留空则不带该头（VICETK 侧不校验时可用）。</div>
+                </div>
+
+                <div class="inputContainer">
+                    <label class="inputLabel" for="numRestoreDelayEpisode">回填延迟：电影 / 分集（秒）</label>
+                    <input id="numRestoreDelayEpisode" name="numRestoreDelayEpisode" type="number" is="emby-input"
+                           class="numRestoreDelayEpisode emby-input" label="回填延迟：电影 / 分集（秒）"
+                           min="0" max="300" step="1" />
+                    <div class="fieldDescription">
+                        默认 3 秒。Emby 刷新分集需要一点时间落一个（哪怕是空的）轨道结果，早了会被它自己覆盖。
+                        <b>这是唯一有现场验证的数字，没有明确理由不要改小。</b>
+                    </div>
+                </div>
+
+                <div class="inputContainer">
+                    <label class="inputLabel" for="numRestoreDelayRoot">回填延迟：剧集根 / 季 / 合集（秒）</label>
+                    <input id="numRestoreDelayRoot" name="numRestoreDelayRoot" type="number" is="emby-input"
+                           class="numRestoreDelayRoot emby-input" label="回填延迟：剧集根 / 季 / 合集（秒）"
+                           min="0" max="600" step="1" />
+                    <div class="fieldDescription">
+                        默认 12 秒。根级刷新会递归带一串子项、各探一次，12 秒是串行探完一季的典型耗时。
+                        挂载（CD2/rclone）冷启动慢的话可以调大。
+                    </div>
+                </div>
+
+                <div class="inputContainer">
+                    <label class="inputLabel" for="numRestoreConcurrency">回填并发（路）</label>
+                    <input id="numRestoreConcurrency" name="numRestoreConcurrency" type="number" is="emby-input"
+                           class="numRestoreConcurrency emby-input" label="回填并发（路）"
+                           min="1" max="16" step="1" />
+                    <div class="fieldDescription">
+                        默认 4。挂载的并发甜点是 4 路，再高互相抢带宽反而更慢。修改后需重启 Emby 生效。
+                    </div>
+                </div>
+
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label>
+                        <input type="checkbox" is="emby-checkbox" class="chkAllowDowngrade" />
+                        <span>允许用更少的轨道覆盖更多的轨道</span>
+                    </label>
+                    <div class="fieldDescription">
+                        默认关闭（保护）。打开后，当新探测到的轨道数少于 Emby 已有的轨道数时也会强行写入 ——
+                        这会静默吃掉 Emby 自己探到的字幕轨（客户端里字幕选项直接消失，且没有任何报错），
+                        <b>除非你确切知道自己在做什么，否则不要打开</b>。
+                    </div>
+                </div>
+
                 <div>
                     <button is="emby-button" type="submit" class="raised button-submit block emby-button">
                         <span>保存</span>

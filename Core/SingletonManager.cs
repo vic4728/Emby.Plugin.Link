@@ -20,5 +20,8 @@ namespace Emby.Plugin.Link
 
         /// <summary>联动服务出站客户端（基础地址/令牌变化后重新赋值）。</summary>
         public static Link.LinkClient Link { get; set; }
+
+        /// <summary>媒体信息回填服务（<see cref="ServerEntry.Run"/> 里创建并 Start）。</summary>
+        public static MediaInfoRestoreService Restore { get; set; }
     }
 }

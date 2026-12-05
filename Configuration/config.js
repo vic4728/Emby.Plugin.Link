@@ -13,6 +13,12 @@ define(['baseView', 'loading', 'globalize'], function (BaseView, loading, global
         page.querySelector('.chkHarmonyPatches').checked = config.EnableHarmonyPatches !== false;
         page.querySelector('.chkAllowScrape').checked = config.AllowEmbyOnlineScrape !== false;
         page.querySelector('.numSuppressWindow').value = config.SuppressWindowSeconds || 5;
+        page.querySelector('.txtVicetkUrl').value = config.VicetkUrl || '';
+        page.querySelector('.txtVicetkToken').value = config.VicetkToken || '';
+        page.querySelector('.numRestoreDelayEpisode').value = config.RestoreDelayEpisodeSeconds || 3;
+        page.querySelector('.numRestoreDelayRoot').value = config.RestoreDelayRootSeconds || 12;
+        page.querySelector('.numRestoreConcurrency').value = config.RestoreConcurrency || 4;
+        page.querySelector('.chkAllowDowngrade').checked = config.AllowStreamDowngrade === true;
         loading.hide();
     }
 
@@ -32,6 +38,23 @@ define(['baseView', 'loading', 'globalize'], function (BaseView, loading, global
             config.EnableHarmonyPatches = page.querySelector('.chkHarmonyPatches').checked;
             config.AllowEmbyOnlineScrape = page.querySelector('.chkAllowScrape').checked;
             config.SuppressWindowSeconds = parseInt(page.querySelector('.numSuppressWindow').value, 10) || 5;
+            config.VicetkUrl = page.querySelector('.txtVicetkUrl').value.trim();
+            config.VicetkToken = page.querySelector('.txtVicetkToken').value.trim();
+            config.RestoreDelayEpisodeSeconds = parseInt(page.querySelector('.numRestoreDelayEpisode').value, 10);
+            config.RestoreDelayRootSeconds = parseInt(page.querySelector('.numRestoreDelayRoot').value, 10);
+            config.RestoreConcurrency = parseInt(page.querySelector('.numRestoreConcurrency').value, 10);
+            config.AllowStreamDowngrade = page.querySelector('.chkAllowDowngrade').checked;
+
+            // 0 是合法值（= 不等待），但不能是 NaN：手输空值时回落到默认值，避免存成 0 秒把 12s 那个「等一季探完」的语义抹掉
+            if (isNaN(config.RestoreDelayEpisodeSeconds)) {
+                config.RestoreDelayEpisodeSeconds = 3;
+            }
+            if (isNaN(config.RestoreDelayRootSeconds)) {
+                config.RestoreDelayRootSeconds = 12;
+            }
+            if (!config.RestoreConcurrency || config.RestoreConcurrency < 1) {
+                config.RestoreConcurrency = 4;
+            }
 
             ApiClient.updatePluginConfiguration(pluginId, config).then(function (result) {
                 Dashboard.processPluginConfigurationUpdateResult(result);

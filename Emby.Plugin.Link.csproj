@@ -49,13 +49,6 @@
     <None Remove="tools\**\*" />
   </ItemGroup>
 
-  <!-- tools/ 下是独立的调试工具工程（ilprobe：离线只读 IL 反汇编器），不属于插件交付物。
-       SDK 默认 `**/*.cs` 会把它们编译进插件，必须排除，否则整个插件编译失败。 -->
-  <ItemGroup>
-    <Compile Remove="tools\**\*.cs" />
-    <EmbeddedResource Remove="tools\**\*" />
-  </ItemGroup>
-
   <ItemGroup>
     <EmbeddedResource Include="Configuration\configPage.html" />
     <EmbeddedResource Include="Configuration\config.js" />
