@@ -27,6 +27,7 @@ namespace Emby.Plugin.Link
         private LibraryManagerEventsHelper _eventsHelper;
         private ReconcileService _reconcileService;
         private Media.MediaInfoRestoreService _restoreService;
+        private Search.ChineseSearchService _searchService;
 
         public ServerEntry(
             ILibraryManager libraryManager,
@@ -61,6 +62,7 @@ namespace Emby.Plugin.Link
             {
                 ApplyGuardConfiguration(logger);
                 StartRestoreService(logger);
+                StartChineseSearchService(logger);
 
                 if (EnsureHarmonyLoaded(logger))
                 {
@@ -104,6 +106,21 @@ namespace Emby.Plugin.Link
             catch (Exception ex)
             {
                 _logManager.GetLogger(GetType().ToString()).Error("Link: 停止回填服务失败: {0}", ex.Message);
+            }
+
+            try
+            {
+                var search = _searchService;
+                _searchService = null;
+                Patching.SearchTermInterceptor.Configure(null, 200, null);
+                if (search != null)
+                {
+                    search.Dispose();
+                }
+            }
+            catch (Exception ex)
+            {
+                _logManager.GetLogger(GetType().ToString()).Error("Link: 停止检索服务失败: {0}", ex.Message);
             }
 
             SingletonManager.Guard.ClearAll();
@@ -159,6 +176,40 @@ namespace Emby.Plugin.Link
         }
 
         /// <summary>
+        /// 启动中文检索索引服务。**必须在 Harmony 补丁安装之前**调用：
+        /// 安装补丁时 <see cref="HarmonyBootstrap.InstallChineseSearchPatches"/> 会把
+        /// service 挂到 <c>SearchTermInterceptor.Configure</c>，订阅方得先就位。
+        ///
+        /// 与 <c>EnableHarmonyPatches</c> 无关，只看 <c>EnableChineseSearch</c>：
+        /// 关闭时不构建 service，11 点补丁报告里记「被开关关掉」。
+        /// Start() 立即返回（首建在 30s 后的 Task 里），不阻塞 Emby 启动。
+        /// </summary>
+        /// <param name="logger">插件日志。</param>
+        private void StartChineseSearchService(ILogger logger)
+        {
+            var configuration = Plugin.Instance?.Configuration;
+            if (configuration == null || !configuration.EnableChineseSearch)
+            {
+                logger.Info("Search: 中文搜索增强已关闭（EnableChineseSearch=false），跳过");
+                return;
+            }
+
+            try
+            {
+                var service = new Search.ChineseSearchService(_libraryManager, _logManager);
+                service.Start();
+                _searchService = service;
+                logger.Info(
+                    "Search: 中文检索服务已启动（首建 30s 后，上限 {0} 条）",
+                    Clamp(configuration.ChineseSearchMaxResults, 20, 1000, 200));
+            }
+            catch (Exception ex)
+            {
+                logger.Error("Search: 检索服务启动失败（中文搜索降级为原生 FTS）: {0}", ex);
+            }
+        }
+
+        /// <summary>
         /// 纯反射加载 0Harmony（此方法内**不允许**出现任何 HarmonyLib 强类型）。
         /// </summary>
         /// <param name="logger">插件日志。</param>
@@ -181,10 +232,11 @@ namespace Emby.Plugin.Link
         /// </summary>
         /// <param name="logger">插件日志。</param>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void InstallPatchesNoInlining(ILogger logger)
+        private void InstallPatchesNoInlining(ILogger logger)
         {
             var configuration = Plugin.Instance?.Configuration;
             var enablePatches = configuration == null || configuration.EnableHarmonyPatches;
+            var enableChineseSearch = configuration != null && configuration.EnableChineseSearch;
 
             Patching.RefreshItemInterceptor.SetLogger(logger);
 
@@ -200,7 +252,13 @@ namespace Emby.Plugin.Link
                 logger.Error("Link: 订阅回填触发器失败（回填功能关闭，其余照常）: {0}", ex);
             }
 
-            HarmonyBootstrap.Install(logger, enablePatches);
+            // 中文搜索依赖注入：service 在 StartChineseSearchService 里已就位（或 null=禁用）
+            Patching.SearchTermInterceptor.Configure(
+                _searchService,
+                configuration == null ? 200 : Clamp(configuration.ChineseSearchMaxResults, 20, 1000, 200),
+                logger);
+
+            HarmonyBootstrap.Install(logger, enablePatches, enableChineseSearch);
         }
 
         /// <summary>

@@ -30,6 +30,14 @@
       <HintPath>tools_api.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <!-- Emby.Server.Implementations 4.10（运行时同一份，= 容器 /system/Emby.Server.Implementations.dll）。
+         T06 中文搜索 11 点补丁的目标类型 LibraryManager 在这里；SearchTermInterceptor 只在
+         Harmony 补丁安装路径上强类型引用它（与 RefreshItemInterceptor 引用 Emby.Api 同款模式）。
+         Private=false 保证单 DLL 交付。 -->
+    <Reference Include="Emby.Server.Implementations">
+      <HintPath>tools_impl.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
   </ItemGroup>
 
   <ItemGroup>
@@ -56,6 +64,14 @@
          Assembly.Location 不可用，运行期只能从资源流里取。 -->
     <EmbeddedResource Include="$(PkgLib_Harmony)\lib\net8.0\0Harmony.dll"
                       LogicalName="Emby.Plugin.Link.0Harmony.dll" />
+    <!-- 中文搜索三张内嵌表（P1 原型实测 94,476 B，加载 7ms）。
+         刻意**不加 LogicalName**：根命名空间是 Emby.Plugin.Link，MSBuild 会按目录结构
+         生成 Emby.Plugin.Link.ChineseSearch.Resources.py.txt；
+         PinyinTable.ResolveResourceName 用后缀匹配（".Resources.py.txt" / ".py.txt"），
+         ResourceNameTest 工程已实证两种命名都能命中。 -->
+    <EmbeddedResource Include="ChineseSearch\Resources\py.txt" />
+    <EmbeddedResource Include="ChineseSearch\Resources\poly.txt" />
+    <EmbeddedResource Include="ChineseSearch\Resources\t2s.txt" />
   </ItemGroup>
 
 </Project>

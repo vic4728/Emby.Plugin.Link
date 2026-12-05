@@ -16,6 +16,8 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
+    <!-- SortOrderAscending_HasZeroValue 用：编译期钉死 SortOrder 的命名空间与数值 -->
+    <PackageReference Include="MediaBrowser.Server.Core" Version="4.8.5" />
   </ItemGroup>
 
   <!--
@@ -27,6 +29,21 @@
     <Compile Include="..\..\MediaInfo\MediaInfoRefreshGuard.cs" Link="Linked\MediaInfoRefreshGuard.cs" />
     <Compile Include="..\..\MediaInfo\RefreshActionClassifier.cs" Link="Linked\RefreshActionClassifier.cs" />
     <Compile Include="..\..\MediaInfo\StreamWriteDecision.cs" Link="Linked\StreamWriteDecision.cs" />
+  </ItemGroup>
+
+  <!--
+    T06 中文检索核心：纯逻辑（无 Emby 依赖），源码链接进测试进程。
+    三张词表以嵌入资源进测试程序集（PinyinTable 从 typeof(PinyinTable).Assembly 读，
+    即链接后的测试程序集），后缀探测（.Resources.py.txt / .py.txt）两种命名都兼容。
+  -->
+  <ItemGroup>
+    <Compile Include="..\..\ChineseSearch\ChineseSearchIndex.cs" Link="Linked\ChineseSearchIndex.cs" />
+    <Compile Include="..\..\ChineseSearch\PinyinTable.cs" Link="Linked\PinyinTable.cs" />
+    <Compile Include="..\..\ChineseSearch\TextNormalizer.cs" Link="Linked\TextNormalizer.cs" />
+    <Compile Include="..\..\ChineseSearch\SearchDoc.cs" Link="Linked\SearchDoc.cs" />
+    <EmbeddedResource Include="..\..\ChineseSearch\Resources\py.txt" />
+    <EmbeddedResource Include="..\..\ChineseSearch\Resources\poly.txt" />
+    <EmbeddedResource Include="..\..\ChineseSearch\Resources\t2s.txt" />
   </ItemGroup>
 
 </Project>

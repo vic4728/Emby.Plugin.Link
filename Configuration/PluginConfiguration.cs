@@ -24,6 +24,8 @@ namespace Emby.Plugin.Link.Configuration
             RestoreDelayRootSeconds = 12;
             RestoreConcurrency = 4;
             AllowStreamDowngrade = false;
+            EnableChineseSearch = true;
+            ChineseSearchMaxResults = 200;
         }
 
         /// <summary>
@@ -119,5 +121,24 @@ namespace Emby.Plugin.Link.Configuration
         /// 勾上不代表「用探测结果覆盖一切」。
         /// </summary>
         public bool AllowStreamDowngrade { get; set; }
+
+        /// <summary>
+        /// 启用中文搜索增强（默认开）。
+        ///
+        /// 支持拼音全拼/首字母（liulangdiqiu / lldq）、繁体搜简体（權力 → 权力的游戏）、
+        /// 演员名搜索，并按相关性排序（IdsOrder，分页全局正确）。
+        /// 关闭后使用 Emby 原生搜索（FTS5 前缀匹配，中文中缀/拼音/繁体都搜不到）。
+        ///
+        /// **与 <see cref="EnableHarmonyPatches"/> 是两个独立开关**，互不牵连：
+        /// 本开关只控制中文搜索 11 点补丁；刷新意图补丁由 EnableHarmonyPatches 控制。
+        /// </summary>
+        public bool EnableChineseSearch { get; set; }
+
+        /// <summary>
+        /// 搜索结果上限（每次搜索注入给 Emby 的 Id 数上限，默认 200）。
+        /// 真实库 171 条可索引文档远低于此值；这是防御「未来库变大后注入过长 ItemIds」的硬上限，
+        /// 一般无需调整。
+        /// </summary>
+        public int ChineseSearchMaxResults { get; set; }
     }
 }
