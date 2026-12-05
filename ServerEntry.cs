@@ -68,8 +68,7 @@ namespace Emby.Plugin.Link
             catch (Exception ex)
             {
                 // 补丁链路任何异常都不允许让 Emby 启动失败
-                logger.Error("Link: Harmony 装配失败（插件以标准接口模式继续运行）: {0}", ex.Message);
-                HarmonyBootstrap.AddReport("装配异常（已降级）：" + ex.Message);
+                logger.Error("Link: Harmony 装配失败（插件以标准接口模式继续运行）: {0}", ex);
             }
         }
 
@@ -136,6 +135,7 @@ namespace Emby.Plugin.Link
         /// <summary>
         /// 强类型补丁安装入口。必须保持 <c>[MethodImpl(MethodImplOptions.NoInlining)]</c>：
         /// 这样 JIT 本方法时 0Harmony 已由 <see cref="EnsureHarmonyLoaded"/> 装载完毕。
+        /// 补丁报告由 <see cref="HarmonyBootstrap.Install"/> 统一输出（避免两处各打一遍）。
         /// </summary>
         /// <param name="logger">插件日志。</param>
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -146,8 +146,6 @@ namespace Emby.Plugin.Link
 
             Patching.RefreshItemInterceptor.SetLogger(logger);
             HarmonyBootstrap.Install(logger, enablePatches);
-
-            logger.Info("Link: 补丁报告\n{0}", HarmonyBootstrap.GetPatchReport());
         }
 
         /// <summary>

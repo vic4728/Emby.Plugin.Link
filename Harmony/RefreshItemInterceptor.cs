@@ -48,11 +48,19 @@ namespace Emby.Plugin.Link.Patching
     /// <summary>
     /// 刷新意图拦截器：patch <c>Emby.Api.ItemRefreshService.Post(RefreshItem)</c>。
     ///
-    /// **只补 Post，不补 QueueRefresh**：<c>Post</c> 内部会调 <c>QueueRefresh</c>，
+    /// **只补 Post，不补 QueueRefresh**：<c>Post</c> 内部会自己调 <c>QueueRefresh</c>
+    /// （IL 里 <c>GetItemById</c> → <c>GetAllItemsForMediaSources()</c> → 每个 media source 各调一次），
     /// 两个都补会让一次用户刷新被记录两遍。
     ///
-    /// **硬约束：前缀只读不写。** 绝不把 <c>MetadataRefreshMode</c> 改成 <c>ValidationOnly</c>：
+    /// **硬约束一：前缀只读不写。** 绝不把 <c>MetadataRefreshMode</c> 改成 <c>ValidationOnly</c>：
     /// 用户要保留「个别影片在 Emby 内手动识别、编辑图片」的能力，压掉模式等于废掉手动识别。
+    ///
+    /// **硬约束二：禁止「prefix 放行的同时又手动调一次 QueueRefresh」。** P0d 实测那样会把刷新走两遍
+    /// （第二次空跑但会污染抑制环的 TTL 判定）。将来若真要观察 <c>QueueRefresh</c>，
+    /// 必须纯观察 + 恒放行，否则无限递归（它是 <c>private void</c>，且被 Post 直接调用）。
+    ///
+    /// 形态上刻意做成 **void 前缀 + 无 postfix + 无 __state**：不挂后缀就没有「改写返回值」的位置，
+    /// 也无法跳过原方法，从结构上保证只读。
     /// </summary>
     [HarmonyPatch(typeof(Emby.Api.ItemRefreshService), "Post")]
     public static class RefreshItemInterceptor
@@ -74,24 +82,20 @@ namespace Emby.Plugin.Link.Patching
 
         /// <summary>
         /// 前缀：读取刷新意图 → 消费抑制窗口 → 打日志 → 抛 <see cref="Captured"/>。
-        /// 恒返回 true（不改变原方法行为），且**内部绝不抛异常**。
+        /// void 返回 = 永远放行原方法；**内部绝不抛异常**（异常会污染 Emby 的刷新请求）。
         /// </summary>
         /// <param name="__instance">目标实例（<c>ItemRefreshService</c>，继承 <c>BaseApiService</c>）。</param>
         /// <param name="__0">目标方法第 1 个实参（<c>RefreshItem</c>）。</param>
-        /// <param name="__state">传给后缀的状态令牌（本类后缀只做占位，避免 Harmony 对孤立的 __state 报警）。</param>
-        /// <returns>恒为 true。</returns>
         [HarmonyPrefix]
-        public static bool Prefix(
+        public static void Prefix(
             Emby.Api.ItemRefreshService __instance,
-            Emby.Api.RefreshItem __0,
-            out RefreshContext __state)
+            Emby.Api.RefreshItem __0)
         {
-            __state = null;
             try
             {
                 if (__0 == null)
                 {
-                    return true;
+                    return;
                 }
 
                 var metaMode = NormalizeRefreshMode(__0.MetadataRefreshMode);
@@ -128,7 +132,6 @@ namespace Emby.Plugin.Link.Patching
                     context.Suppressed,
                     string.IsNullOrEmpty(context.UserAgent) ? "<none>" : context.UserAgent);
 
-                __state = context;
                 RaiseCaptured(context);
             }
             catch (Exception ex)
@@ -136,19 +139,6 @@ namespace Emby.Plugin.Link.Patching
                 // 补丁里的异常会污染 Emby 的刷新请求，一律吞掉
                 Error(_logger, "RefreshContext: 前缀异常（已忽略）: {0}", ex);
             }
-
-            return true;
-        }
-
-        /// <summary>
-        /// 后缀：仅声明与 <see cref="Prefix"/> 同类型的 <c>__state</c>，让 Harmony 正常配对状态令牌。
-        /// 不做任何业务逻辑。
-        /// </summary>
-        /// <param name="__state">前缀写入的上下文。</param>
-        [HarmonyPostfix]
-        public static void Postfix(RefreshContext __state)
-        {
-            // 有意留空：T01 只捕获，不做改写。
         }
 
         /// <summary>
@@ -174,8 +164,11 @@ namespace Emby.Plugin.Link.Patching
 
         /// <summary>
         /// 请求里的条目 id → Emby 内部 id。
-        /// Emby 的 <c>/Items/{Id}/Refresh</c> 两种形态都收：GUID N 格式（Web UI 用）或纯数字内部 id。
-        /// 所以先按 GUID 解析，失败再按 long 解析；**不能用 <c>Convert.ToInt64(hex, 16)</c> 硬转**。
+        /// <c>RefreshItem.Id</c> 的声明类型就是 <c>string</c>（P0d 用 ilspycmd 复核过），两种形态都收：
+        /// Web UI 走 GUID N 格式（32 位十六进制），直接调 API 时也可能是纯数字内部 id。
+        /// 所以先按 GUID 解析，失败再按 long 解析；**不能用 <c>Convert.ToInt64(hex, 16)</c> 硬转**
+        /// （那是把 Guid 的高 64 位当内部 id，会命中错的条目）。
+        /// 解析不出来返回 0，调用方只记录、绝不因此拦截。
         /// </summary>
         /// <param name="service">目标实例（取 <c>LibraryManager</c>）。</param>
         /// <param name="rawId">请求里的 id 字符串。</param>

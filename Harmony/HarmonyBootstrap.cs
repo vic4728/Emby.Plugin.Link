@@ -9,16 +9,50 @@ using MediaBrowser.Model.Logging;
 namespace Emby.Plugin.Link.Patching
 {
     /// <summary>
+    /// 单个补丁的装配记账。用于 <see cref="HarmonyBootstrap.GetPatchReport"/> 直接吐给人看。
+    /// </summary>
+    public sealed class PatchEntry
+    {
+        /// <summary>补丁标识（人读用，如 RefreshItem）。</summary>
+        public string Name { get; set; }
+
+        /// <summary>目标方法全名，如 Emby.Api.ItemRefreshService.Post(RefreshItem)。</summary>
+        public string Target { get; set; }
+
+        /// <summary>是否已装上（null = 未尝试，如被开关关掉）。</summary>
+        public bool? Installed { get; set; }
+
+        /// <summary>断言得到的前缀数。</summary>
+        public int PrefixCount { get; set; }
+
+        /// <summary>断言得到的后缀数。</summary>
+        public int PostfixCount { get; set; }
+
+        /// <summary>断言得到的 owner（Harmony 实例 id，通常就是 <see cref="HarmonyBootstrap.HarmonyId"/>）。</summary>
+        public string Owner { get; set; }
+
+        /// <summary>未装上的原因；装上时为空。</summary>
+        public string Reason { get; set; }
+    }
+
+    /// <summary>
     /// 0Harmony 装载与补丁装配。
     ///
-    /// **两条硬约束（P0/P0b 真机验证结论，改之前先读）**：
+    /// **四条硬约束（P0/P0b/P0c 真机验证结论，改之前先读）**：
     /// <list type="number">
     /// <item><b>加载顺序</b>：<see cref="EnsureLoaded"/> 里只允许出现纯反射代码，绝不能出现 HarmonyLib 强类型；
     /// 强类型（<c>using HarmonyLib;</c>）只能在 <see cref="Install"/> / <see cref="Uninstall"/> 里用，
     /// 且这两个方法必须 <c>[MethodImpl(MethodImplOptions.NoInlining)]</c>。
     /// 同一方法内混写「反射加载 0Harmony」和「强类型使用 HarmonyLib」会在 **JIT 阶段** 就找不到类型而炸。</item>
+    /// <item><b>只许 Default ALC</b>：只能 <c>AssemblyLoadContext.Default.LoadFromStream</c>。
+    /// **绝对不要 <c>new AssemblyLoadContext(...)</c>，也不要用 <c>Assembly.Load(byte[])</c> 兜底**
+    /// （后者在 .NET Core 上同样会隐式建一个匿名 ALC）。
+    /// 实测跨 ALC 装第二份 0Harmony 后 <c>harmony.Patch()</c> 会抛 <c>ArgumentException</c> /
+    /// <c>TypeLoadException</c>（MonoMod merge 进 0Harmony，跨 ALC 组装泛型失败）。</item>
+    /// <item><b>装完必须断言</b>：用 <c>Harmony.GetPatchedMethods()</c> + <c>GetPatchInfo()</c> 核对，
+    /// 不符只记 Error 并标「未生效」，**绝不抛异常**（补丁失败不能让 Emby 启动失败）。</item>
     /// <item><b>单 DLL</b>：0Harmony.dll 以嵌入资源随插件走（Emby 用 <c>Assembly.Load(byte[])</c> 装载插件，
-    /// <c>Assembly.Location</c> 不可用），装载目标是 <c>AssemblyLoadContext.Default</c>。</item>
+    /// <c>Assembly.Location</c> 不可用）。</item>
     /// </list>
     ///
     /// 命名空间刻意用 <c>Emby.Plugin.Link.Patching</c> 而不是 <c>...Harmony</c>：
@@ -32,12 +66,19 @@ namespace Emby.Plugin.Link.Patching
         /// <summary>本插件的 Harmony 实例 id（Uninstall 时按它反查）。</summary>
         public const string HarmonyId = "vicetk.link.harmony";
 
+        /// <summary>RefreshItem 补丁在报告里的标识。</summary>
+        public const string PatchRefreshItem = "RefreshItem";
+
+        /// <summary>RefreshItem 补丁的目标方法全名（报告与日志共用同一份字面量）。</summary>
+        public const string TargetRefreshItemPost = "Emby.Api.ItemRefreshService.Post(RefreshItem)";
+
         private static readonly object Sync = new object();
-        private static readonly List<string> PatchReport = new List<string>();
+        private static readonly List<PatchEntry> Entries = new List<PatchEntry>();
 
         private static bool _loaded;
         private static string _loadSource = "未加载";
         private static string _loadedVersion = "-";
+        private static string _alcName = "-";
 
         /// <summary>0Harmony 是否已就位。</summary>
         public static bool IsLoaded
@@ -75,9 +116,25 @@ namespace Emby.Plugin.Link.Patching
             }
         }
 
+        /// <summary>0Harmony 所在的 AssemblyLoadContext 名（未加载时返回 "-"）。</summary>
+        public static string AlcName
+        {
+            get
+            {
+                lock (Sync)
+                {
+                    return _alcName;
+                }
+            }
+        }
+
         /// <summary>
         /// 确保 0Harmony 已装载。**纯反射实现，绝不抛异常**——失败只返回 false 并打 Error 日志，
         /// 让插件退化为「纯标准接口模式」而不是把 Emby 启动带崩。
+        ///
+        /// 复用检测的定位是「规范 + 可观测」，不是「防故障」：
+        /// <c>Default.LoadFromStream</c> 在同一 ALC 内自带身份去重（重复调用返回同一个 Assembly 对象），
+        /// 不会产生第二份。先扫已加载程序集只是为了少走一次 IO，并把来源如实写进报告。
         /// </summary>
         /// <param name="logger">插件日志。</param>
         /// <returns>0Harmony 可用返回 true。</returns>
@@ -92,32 +149,38 @@ namespace Emby.Plugin.Link.Patching
 
                 try
                 {
-                    // 路径 1：扫描已加载程序集，命中就复用（多插件共存时避免装第二份 0Harmony）
+                    // 路径 1：扫描已加载程序集，命中就复用（多插件共存时如实报告「复用了谁」）
                     var existing = FindLoadedZeroHarmony();
                     if (existing != null)
                     {
                         MarkLoaded(existing, "已加载程序集");
-                        Info(logger, "Harmony: 已加载 0Harmony {0} (来源: 已加载程序集)", _loadedVersion);
+                        Info(
+                            logger,
+                            "Harmony: 已加载 0Harmony {0} (来源: 已加载程序集) alc={1}",
+                            _loadedVersion,
+                            _alcName);
                         return true;
                     }
 
-                    // 路径 2：从嵌入资源流式装载
+                    // 路径 2：从嵌入资源流式装载到 Default ALC
                     var fromResource = LoadFromEmbeddedResource(logger);
                     if (fromResource != null)
                     {
                         MarkLoaded(fromResource, "内嵌资源");
-                        Info(logger, "Harmony: 已加载 0Harmony {0} (来源: 内嵌资源)", _loadedVersion);
+                        Info(
+                            logger,
+                            "Harmony: 已加载 0Harmony {0} (来源: 内嵌资源) alc={1}",
+                            _loadedVersion,
+                            _alcName);
                         return true;
                     }
 
-                    Error(logger, "Harmony: 0Harmony 加载失败（已加载程序集未命中，内嵌资源不可用），全部补丁跳过");
-                    AddReport("0Harmony 加载失败：全部补丁跳过（插件退化为标准接口模式）");
+                    Error(logger, "Harmony: 0Harmony 加载失败（已加载程序集未命中，内嵌资源亦不可用），全部补丁跳过");
                     return false;
                 }
                 catch (Exception ex)
                 {
-                    Error(logger, "Harmony: 加载 0Harmony 异常: {0}", ex);
-                    AddReport("0Harmony 加载异常：" + ex.Message);
+                    Error(logger, "Harmony: 加载 0Harmony 异常，全部补丁跳过: {0}", ex);
                     return false;
                 }
             }
@@ -132,75 +195,45 @@ namespace Emby.Plugin.Link.Patching
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static void Install(ILogger logger, bool enableRefreshItemPatch)
         {
+            lock (Sync)
+            {
+                Entries.Clear();
+            }
+
             if (!enableRefreshItemPatch)
             {
                 Info(logger, "Harmony: 配置已关闭补丁安装，跳过（插件以标准接口模式运行）");
-                AddReport("配置关闭 EnableHarmonyPatches：全部补丁跳过");
+                AddEntry(new PatchEntry
+                {
+                    Name = PatchRefreshItem,
+                    Target = TargetRefreshItemPost,
+                    Installed = null,
+                    Reason = "被开关关掉：配置 EnableHarmonyPatches=false"
+                });
                 return;
             }
 
+            HarmonyLib.Harmony harmony;
             try
             {
-                var harmony = new HarmonyLib.Harmony(HarmonyId);
-
-                // 刷新意图补丁：Emby.Api.ItemRefreshService.Post(RefreshItem)
-                // 只补 Post，不补 QueueRefresh —— Post 内部会调 QueueRefresh，两个都补会让一次用户刷新走两遍。
-                try
-                {
-                    var processor = harmony.CreateClassProcessor(typeof(RefreshItemInterceptor));
-                    var patched = processor.Patch();
-
-                    var count = 0;
-                    if (patched != null)
-                    {
-                        foreach (var method in patched)
-                        {
-                            // PatchClassProcessor.Patch() 返回的是 DynamicMethod（DeclaringType == null），
-                            // 直接取 .DeclaringType.Name 会 NRE —— 这里只计数，不碰 DeclaringType。
-                            if (method != null)
-                            {
-                                count++;
-                            }
-                        }
-                    }
-
-                    var target = HarmonyLib.AccessTools.Method(
-                        typeof(Emby.Api.ItemRefreshService),
-                        "Post",
-                        new[] { typeof(Emby.Api.RefreshItem) });
-                    var patchInfo = target == null ? null : HarmonyLib.Harmony.GetPatchInfo(target);
-                    var prefixCount = patchInfo == null || patchInfo.Prefixes == null ? 0 : patchInfo.Prefixes.Count;
-
-                    if (count <= 0)
-                    {
-                        Warn(logger, "RefreshItem: 补丁跳过（PatchClassProcessor 未返回任何补丁方法）");
-                        AddReport("RefreshItem: 补丁跳过（无补丁方法）");
-                    }
-                    else
-                    {
-                        Info(
-                            logger,
-                            "RefreshItem: 补丁成功 (Emby.Api.ItemRefreshService.Post) 方法数={0} 前缀数={1}",
-                            count,
-                            prefixCount);
-                        AddReport(string.Format(
-                            "RefreshItem: 补丁成功 (Emby.Api.ItemRefreshService.Post) 方法数={0} 前缀数={1}",
-                            count,
-                            prefixCount));
-                    }
-                }
-                catch (Exception ex)
-                {
-                    // 典型场景：目标方法名/签名在目标 Emby 版本上不存在 —— 跳过即可，Emby 照常启动
-                    Error(logger, "RefreshItem: 补丁跳过（{0}: {1}）", ex.GetType().Name, ex.Message);
-                    AddReport("RefreshItem: 补丁跳过（" + ex.GetType().Name + ": " + ex.Message + "）");
-                }
+                harmony = new HarmonyLib.Harmony(HarmonyId);
             }
             catch (Exception ex)
             {
-                Error(logger, "Harmony: 补丁装配异常，全部跳过: {0}", ex);
-                AddReport("补丁装配异常：" + ex.Message);
+                Error(logger, "Harmony: 创建 Harmony 实例失败，全部补丁跳过: {0}", ex);
+                AddEntry(new PatchEntry
+                {
+                    Name = PatchRefreshItem,
+                    Target = TargetRefreshItemPost,
+                    Installed = false,
+                    Reason = "创建 Harmony 实例失败：" + ex.GetType().Name + ": " + ex.Message
+                });
+                return;
             }
+
+            InstallRefreshItemPatch(harmony, logger);
+
+            Info(logger, "Link: 补丁报告\n{0}", GetPatchReport());
         }
 
         /// <summary>
@@ -215,7 +248,14 @@ namespace Emby.Plugin.Link.Patching
                 // Harmony 2.4 移除了实例方法 Uninstall()，反装入口是 UnpatchAll(harmonyID)
                 harmony.UnpatchAll(HarmonyId);
                 Info(logger, "Harmony: 补丁已卸载");
-                AddReport("补丁已卸载");
+                lock (Sync)
+                {
+                    foreach (var entry in Entries)
+                    {
+                        entry.Installed = false;
+                        entry.Reason = "已卸载";
+                    }
+                }
             }
             catch (Exception ex)
             {
@@ -224,7 +264,13 @@ namespace Emby.Plugin.Link.Patching
         }
 
         /// <summary>
-        /// 供自检端点展示的补丁报告（0Harmony 来源 + 每条补丁的装配结果）。
+        /// 自检报告：给 <c>GET /api/link/harmony/status</c> 用，也是排查「插件装了但啥也不干」的唯一可靠手段。
+        /// 直接回答三个问题：
+        /// <list type="number">
+        /// <item>0Harmony 来自哪（已加载程序集 / 内嵌资源）、版本、ALC 名；</item>
+        /// <item>每个期望的补丁：目标方法全名、是否装上、prefix/postfix 计数、owner；</item>
+        /// <item>未装上的原因（类型找不到 / 方法找不到 / Patch 抛异常 / 被开关关掉）。</item>
+        /// </list>
         /// 只读自己维护的清单，不碰 HarmonyLib（避免 JIT 期依赖）。
         /// </summary>
         /// <returns>多行文本报告。</returns>
@@ -235,28 +281,221 @@ namespace Emby.Plugin.Link.Patching
             {
                 sb.Append("0Harmony: ");
                 sb.Append(_loaded ? "已加载 " + _loadedVersion : "未加载");
-                sb.Append(" (来源: ").Append(_loadSource).Append(')');
-                foreach (var line in PatchReport)
+                sb.Append(" | 来源: ").Append(_loadSource);
+                sb.Append(" | alc: ").Append(_alcName);
+
+                if (Entries.Count == 0)
                 {
-                    sb.Append('\n').Append(line);
+                    sb.Append('\n').Append("补丁: （本次未尝试安装）");
+                    return sb.ToString();
+                }
+
+                foreach (var entry in Entries)
+                {
+                    sb.Append('\n').Append("补丁 ").Append(entry.Name).Append(": ");
+                    if (entry.Installed == true)
+                    {
+                        sb.Append("已生效");
+                    }
+                    else if (entry.Installed == false)
+                    {
+                        sb.Append("未生效");
+                    }
+                    else
+                    {
+                        sb.Append("未安装");
+                    }
+
+                    sb.Append(" | 目标: ").Append(entry.Target);
+                    sb.Append(" | prefix=").Append(entry.PrefixCount);
+                    sb.Append(" postfix=").Append(entry.PostfixCount);
+                    sb.Append(" owner=").Append(string.IsNullOrEmpty(entry.Owner) ? "<none>" : entry.Owner);
+                    if (!string.IsNullOrEmpty(entry.Reason))
+                    {
+                        sb.Append(" | 原因: ").Append(entry.Reason);
+                    }
                 }
             }
 
             return sb.ToString();
         }
 
-        /// <summary>追加一条补丁报告（线程安全）。</summary>
-        /// <param name="line">报告内容。</param>
-        public static void AddReport(string line)
+        /// <summary>
+        /// 刷新意图补丁：装配 + **装完断言**。
+        /// 断言不通过只记 Error 并记账为「未生效」，不抛异常。
+        /// </summary>
+        /// <param name="harmony">Harmony 实例。</param>
+        /// <param name="logger">插件日志。</param>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void InstallRefreshItemPatch(HarmonyLib.Harmony harmony, ILogger logger)
         {
-            if (string.IsNullOrEmpty(line))
+            var entry = new PatchEntry
+            {
+                Name = PatchRefreshItem,
+                Target = TargetRefreshItemPost,
+                Installed = false
+            };
+
+            MethodInfo target = null;
+            var patchApplied = false;
+
+            // 1) 先解析目标方法：拿不到就明确报「方法找不到」，不要去 Patch（否则异常信息是 method null，毫无线索）
+            try
+            {
+                target = HarmonyLib.AccessTools.Method(
+                    typeof(Emby.Api.ItemRefreshService),
+                    "Post",
+                    new[] { typeof(Emby.Api.RefreshItem) });
+            }
+            catch (Exception ex)
+            {
+                entry.Reason = "解析目标方法抛异常：" + ex.GetType().Name + ": " + ex.Message;
+            }
+
+            if (target == null)
+            {
+                if (string.IsNullOrEmpty(entry.Reason))
+                {
+                    entry.Reason = "方法找不到（或所属类型找不到）：" + TargetRefreshItemPost;
+                }
+
+                Error(logger, "RefreshItem: 补丁跳过（{0}）", entry.Reason);
+                AddEntry(entry);
+                return;
+            }
+
+            // 2) 装配。只补 Post，不补 QueueRefresh —— Post 内部自己会调 QueueRefresh
+            //    （IL 里 GetItemById → GetAllItemsForMediaSources → 每个 media source 各调一次），
+            //    两个都补会让一次用户刷新被记录两遍。
+            //    硬约束：**禁止「prefix 返回 true 的同时又手动调一次 QueueRefresh」**，
+            //    P0d 实测那样会把刷新走两遍（第二次空跑但会污染抑制环的 TTL 判定）。
+            try
+            {
+                var processor = harmony.CreateClassProcessor(typeof(RefreshItemInterceptor));
+                processor.Patch();
+                patchApplied = true;
+            }
+            catch (Exception ex)
+            {
+                entry.Reason = "Patch 抛异常：" + ex.GetType().Name + ": " + ex.Message;
+            }
+
+            // 3) 断言：GetPatchedMethods() 必须包含目标方法，且 GetPatchInfo 的前缀计数符合预期
+            var inPatchedList = false;
+            var prefixCount = 0;
+            var postfixCount = 0;
+            string owner = null;
+
+            try
+            {
+                // 注意 2.4.2 的 API 形态：GetPatchedMethods() 是**实例**方法，
+                // 而 GetPatchInfo(method) 是**静态**方法（网上教程常写反，写错分别是 CS0120 / CS0176）
+                var patchedMethods = harmony.GetPatchedMethods();
+                if (patchedMethods != null)
+                {
+                    foreach (var method in patchedMethods)
+                    {
+                        if (method == target)
+                        {
+                            inPatchedList = true;
+                            break;
+                        }
+                    }
+                }
+
+                var info = HarmonyLib.Harmony.GetPatchInfo(target);
+                if (info != null)
+                {
+                    if (info.Prefixes != null)
+                    {
+                        prefixCount = info.Prefixes.Count;
+                        foreach (var patch in info.Prefixes)
+                        {
+                            if (patch != null && !string.IsNullOrEmpty(patch.owner))
+                            {
+                                owner = string.IsNullOrEmpty(owner) ? patch.owner : owner + "," + patch.owner;
+                            }
+                        }
+                    }
+
+                    if (info.Postfixes != null)
+                    {
+                        postfixCount = info.Postfixes.Count;
+                        foreach (var patch in info.Postfixes)
+                        {
+                            if (patch != null && !string.IsNullOrEmpty(patch.owner))
+                            {
+                                owner = string.IsNullOrEmpty(owner) ? patch.owner : owner + "," + patch.owner;
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                entry.Reason = "断言抛异常：" + ex.GetType().Name + ": " + ex.Message;
+            }
+
+            entry.PrefixCount = prefixCount;
+            entry.PostfixCount = postfixCount;
+            entry.Owner = owner;
+
+            const int expectedPrefixes = 1;
+            const int expectedPostfixes = 0;
+
+            if (inPatchedList && prefixCount >= expectedPrefixes && postfixCount == expectedPostfixes)
+            {
+                entry.Installed = true;
+                Include(logger, PatchRefreshItem, TargetRefreshItemPost, prefixCount, postfixCount, owner);
+            }
+            else
+            {
+                entry.Installed = false;
+                var detail = string.Format(
+                    "断言失败：patchedMethods.Contains={0}（期望 true）, prefix={1}（期望 {2}）, postfix={3}（期望 {4}）",
+                    inPatchedList,
+                    prefixCount,
+                    expectedPrefixes,
+                    postfixCount,
+                    expectedPostfixes);
+                entry.Reason = string.IsNullOrEmpty(entry.Reason)
+                    ? (patchApplied ? detail : "Patch 未执行且未抛异常")
+                    : entry.Reason + "；" + detail;
+
+                Error(logger, "RefreshItem: 补丁未生效（{0}）", entry.Reason);
+            }
+
+            AddEntry(entry);
+        }
+
+        private static void Include(
+            ILogger logger,
+            string name,
+            string target,
+            int prefixCount,
+            int postfixCount,
+            string owner)
+        {
+            Info(
+                logger,
+                "{0}: 补丁成功并已断言 ({1}) prefix={2} postfix={3} owner={4}",
+                name,
+                target,
+                prefixCount,
+                postfixCount,
+                string.IsNullOrEmpty(owner) ? "<none>" : owner);
+        }
+
+        private static void AddEntry(PatchEntry entry)
+        {
+            if (entry == null)
             {
                 return;
             }
 
             lock (Sync)
             {
-                PatchReport.Add(line);
+                Entries.Add(entry);
             }
         }
 
@@ -289,6 +528,10 @@ namespace Emby.Plugin.Link.Patching
             return null;
         }
 
+        /// <summary>
+        /// 从嵌入资源装载到 **Default** ALC。
+        /// 只允许这一条路径：自建 ALC / <c>Assembly.Load(byte[])</c> 都会让后续 Patch 跨 ALC 组装失败。
+        /// </summary>
         private static Assembly LoadFromEmbeddedResource(ILogger logger)
         {
             var host = typeof(HarmonyBootstrap).Assembly;
@@ -306,50 +549,41 @@ namespace Emby.Plugin.Link.Patching
 
             Info(logger, "Harmony: 嵌入资源读取成功 bytes={0}", bytes.Length);
 
-            // 首选 AssemblyLoadContext.Default.LoadFromStream：插件自己跑在隔离 ALC 里，
-            // 装到 Default 才能让强类型 HarmonyLib 解析到同一份（P0b 已实测 sameAsEmbedded=True）。
             try
             {
                 var alcType = Type.GetType(
                     "System.Runtime.Loader.AssemblyLoadContext, System.Runtime.Loader",
                     false);
-                if (alcType != null)
+                if (alcType == null)
                 {
-                    var defaultContext = alcType
-                        .GetProperty("Default", BindingFlags.Public | BindingFlags.Static)
-                        ?.GetValue(null, null);
-                    var loadFromStream = alcType.GetMethod(
-                        "LoadFromStream",
-                        BindingFlags.Public | BindingFlags.Instance,
-                        null,
-                        new[] { typeof(Stream) },
-                        null);
+                    Error(logger, "Harmony: 找不到 System.Runtime.Loader.AssemblyLoadContext，无法装载 0Harmony");
+                    return null;
+                }
 
-                    if (defaultContext != null && loadFromStream != null)
-                    {
-                        using (var ms = new MemoryStream(bytes, false))
-                        {
-                            var assembly = loadFromStream.Invoke(defaultContext, new object[] { ms }) as Assembly;
-                            if (assembly != null)
-                            {
-                                return assembly;
-                            }
-                        }
-                    }
+                var defaultContext = alcType
+                    .GetProperty("Default", BindingFlags.Public | BindingFlags.Static)
+                    ?.GetValue(null, null);
+                var loadFromStream = alcType.GetMethod(
+                    "LoadFromStream",
+                    BindingFlags.Public | BindingFlags.Instance,
+                    null,
+                    new[] { typeof(Stream) },
+                    null);
+
+                if (defaultContext == null || loadFromStream == null)
+                {
+                    Error(logger, "Harmony: AssemblyLoadContext.Default / LoadFromStream 反射失败");
+                    return null;
+                }
+
+                using (var ms = new MemoryStream(bytes, false))
+                {
+                    return loadFromStream.Invoke(defaultContext, new object[] { ms }) as Assembly;
                 }
             }
             catch (Exception ex)
             {
-                Error(logger, "Harmony: AssemblyLoadContext.LoadFromStream 失败，回退 Assembly.Load: {0}", ex.Message);
-            }
-
-            try
-            {
-                return Assembly.Load(bytes);
-            }
-            catch (Exception ex)
-            {
-                Error(logger, "Harmony: Assembly.Load(bytes) 失败: {0}", ex.Message);
+                Error(logger, "Harmony: Default.LoadFromStream 装载 0Harmony 失败: {0}", ex.Message);
                 return null;
             }
         }
@@ -376,6 +610,51 @@ namespace Emby.Plugin.Link.Patching
             {
                 _loadedVersion = "-";
             }
+
+            _alcName = DescribeAlc(assembly);
+        }
+
+        /// <summary>
+        /// 反射取 AssemblyLoadContext 名字（netstandard2.0 编译期拿不到该类型）。
+        /// 走纯反射是为了不引入 System.Runtime.Loader 的编译期依赖。
+        /// </summary>
+        private static string DescribeAlc(Assembly assembly)
+        {
+            try
+            {
+                var alcType = Type.GetType(
+                    "System.Runtime.Loader.AssemblyLoadContext, System.Runtime.Loader",
+                    false);
+                if (alcType == null || assembly == null)
+                {
+                    return "-";
+                }
+
+                var getLoadContext = alcType.GetMethod(
+                    "GetLoadContext",
+                    BindingFlags.Public | BindingFlags.Static,
+                    null,
+                    new[] { typeof(Assembly) },
+                    null);
+                if (getLoadContext == null)
+                {
+                    return "-";
+                }
+
+                var context = getLoadContext.Invoke(null, new object[] { assembly });
+                if (context == null)
+                {
+                    return "-";
+                }
+
+                var nameProperty = alcType.GetProperty("Name", BindingFlags.Public | BindingFlags.Instance);
+                var name = nameProperty == null ? null : nameProperty.GetValue(context, null) as string;
+                return string.IsNullOrEmpty(name) ? "<unnamed>" : name;
+            }
+            catch (Exception)
+            {
+                return "?";
+            }
         }
 
         private static void Info(ILogger logger, string format, params object[] args)
@@ -387,17 +666,6 @@ namespace Emby.Plugin.Link.Patching
             catch (Exception)
             {
                 // 日志失败不能影响启动
-            }
-        }
-
-        private static void Warn(ILogger logger, string format, params object[] args)
-        {
-            try
-            {
-                logger?.Warn(format, args);
-            }
-            catch (Exception)
-            {
             }
         }
 
