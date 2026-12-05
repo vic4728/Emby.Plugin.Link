@@ -131,11 +131,13 @@ namespace Emby.Plugin.Link.Link
         }
 
         /// <summary>
-        /// 取媒体信息回填目标：<c>GET {VicetkUrl}/api/emby/mediaInfo?path=&lt;Emby 路径&gt;</c>。
+        /// 取媒体信息回填目标：<c>GET {VicetkUrl}/api/emby/mediaInfo?token=&amp;path=&lt;Emby 路径&gt;</c>。
+        ///
+        /// <b>token 必须放 query 参数，不能放 <c>X-Link-Token</c> 头</b>（T02 真机实测：VICETK 的
+        /// mediaInfo handler 只解析 <c>URL 未带 token</c>，header 形态直接 <c>token 无效</c> 拒绝）。
         ///
         /// <b>整条路径用 <see cref="Uri.EscapeDataString(string)"/> 编码</b>（连 <c>/</c> 一起编码），
-        /// 因为路径里会出现中文、空格、<c>#</c>、<c>?</c>；只编码文件名会漏掉上级目录里的特殊字符。
-        /// Go 侧的 query 解析会自动解码，不需要额外约定。
+        /// 因为路径里会出现中文、空格、<c>#</c>、<c>?</c>、<c>{}</c>；只编码文件名会漏掉上级目录里的特殊字符。
         ///
         /// 任何失败（未配置 / 超时 / 非 2xx / JSON 解析失败）都返回 null，由调用方按「无数据」处理。
         /// </summary>
@@ -154,17 +156,13 @@ namespace Emby.Plugin.Link.Link
                 return null;
             }
 
-            var url = _baseUrl + "api/emby/mediaInfo?path=" + Uri.EscapeDataString(embyPath);
+            var url = _baseUrl + "api/emby/mediaInfo?token=" + Uri.EscapeDataString(_token)
+                + "&path=" + Uri.EscapeDataString(embyPath);
 
             try
             {
                 using (var request = new HttpRequestMessage(HttpMethod.Get, url))
                 {
-                    if (!string.IsNullOrEmpty(_token))
-                    {
-                        request.Headers.TryAddWithoutValidation("X-Link-Token", _token);
-                    }
-
                     request.Headers.TryAddWithoutValidation("User-Agent", "Link-Plugin/" + Plugin.VersionString);
 
                     using (var response = await SharedGet.SendAsync(request).ConfigureAwait(false))
