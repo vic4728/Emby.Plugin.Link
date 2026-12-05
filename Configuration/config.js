@@ -10,6 +10,9 @@ define(['baseView', 'loading', 'globalize'], function (BaseView, loading, global
         page.querySelector('.numDebounce').value = config.DebounceSeconds || 15;
         page.querySelector('.chkMovies').checked = config.SyncMovies !== false;
         page.querySelector('.chkEpisodes').checked = config.SyncEpisodes !== false;
+        page.querySelector('.chkHarmonyPatches').checked = config.EnableHarmonyPatches !== false;
+        page.querySelector('.chkAllowScrape').checked = config.AllowEmbyOnlineScrape !== false;
+        page.querySelector('.numSuppressWindow').value = config.SuppressWindowSeconds || 5;
         loading.hide();
     }
 
@@ -26,6 +29,9 @@ define(['baseView', 'loading', 'globalize'], function (BaseView, loading, global
             config.DebounceSeconds = parseInt(page.querySelector('.numDebounce').value, 10) || 15;
             config.SyncMovies = page.querySelector('.chkMovies').checked;
             config.SyncEpisodes = page.querySelector('.chkEpisodes').checked;
+            config.EnableHarmonyPatches = page.querySelector('.chkHarmonyPatches').checked;
+            config.AllowEmbyOnlineScrape = page.querySelector('.chkAllowScrape').checked;
+            config.SuppressWindowSeconds = parseInt(page.querySelector('.numSuppressWindow').value, 10) || 5;
 
             ApiClient.updatePluginConfiguration(pluginId, config).then(function (result) {
                 Dashboard.processPluginConfigurationUpdateResult(result);

@@ -14,6 +14,20 @@ namespace Emby.Plugin.Link
     {
         public static Plugin Instance { get; private set; }
 
+        /// <summary>
+        /// 程序集版本（如 1.3.0.0），用于日志与出站 User-Agent。
+        /// 实例上的 <see cref="MediaBrowser.Common.Plugins.BasePlugin.Version"/> 是 SemanticVersion，
+        /// 这里给出稳定的字符串形态，避免各处自己拼。
+        /// </summary>
+        public static string VersionString
+        {
+            get
+            {
+                var version = typeof(Plugin).Assembly.GetName().Version;
+                return version == null ? "0.0.0.0" : version.ToString();
+            }
+        }
+
         private readonly Guid _id = new Guid("7e2f3b91-4c6a-4e8d-9a52-3f1d0b6c8e47");
 
         public Plugin(IApplicationPaths applicationPaths, IApplicationHost applicationHost, IXmlSerializer xmlSerializer)
@@ -21,6 +35,10 @@ namespace Emby.Plugin.Link
         {
             Instance = this;
             HostingHost.Set(applicationHost);
+
+            // 抑制表 TTL 交由 ServerEntry 按配置覆盖；这里只保证单例已就位，
+            // Harmony 补丁（RefreshItemInterceptor）随时能拿到它。
+            // Harmony 的装载与补丁安装**不在这里做**——入口是 ServerEntry.Run。
         }
 
         public override Guid Id => _id;

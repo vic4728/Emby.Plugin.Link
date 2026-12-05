@@ -1,5 +1,8 @@
 bin/
 obj/
 tools_*.dll
+# 例外：编译期直引的 Emby.Api 4.10 程序集（MediaBrowser.Server.Core 4.8.5 包里没有），
+# 不提交会导致 CI/新克隆无法编译 Harmony 补丁代码。
+!tools_api.dll
 *.user
 .vs/

@@ -58,6 +58,40 @@
                     <div class="fieldDescription">Series/Season/Episode 条目的事件推送</div>
                 </div>
 
+                <h2>高级（Link 2.0）</h2>
+
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label>
+                        <input type="checkbox" is="emby-checkbox" class="chkHarmonyPatches" />
+                        <span>启用 Harmony 补丁</span>
+                    </label>
+                    <div class="fieldDescription">
+                        拦截 Emby 内部刷新入口以读取「这次刷新想做什么」（替换图片 / 补缺失等）。
+                        关闭后退化为纯标准接口模式：不加载 0Harmony，Emby 照常工作。
+                    </div>
+                </div>
+
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label>
+                        <input type="checkbox" is="emby-checkbox" class="chkAllowScrape" />
+                        <span>允许 Emby 内置刮削器联网</span>
+                    </label>
+                    <div class="fieldDescription">
+                        保留 Emby 自带刮削能力（本插件不会把刷新模式改成「只校验」，
+                        所以在 Emby 内手动识别、编辑图片仍可用）。
+                    </div>
+                </div>
+
+                <div class="inputContainer">
+                    <label class="inputLabel" for="numSuppressWindow">写入抑制窗口（秒）</label>
+                    <input id="numSuppressWindow" name="numSuppressWindow" type="number" is="emby-input"
+                           class="numSuppressWindow emby-input" label="写入抑制窗口（秒）"
+                           min="1" max="300" step="1" />
+                    <div class="fieldDescription">
+                        插件或 VICETK 自己写完 Emby 后，这段时间内该条目的事件不当成外部变更。默认 5 秒。
+                    </div>
+                </div>
+
                 <div>
                     <button is="emby-button" type="submit" class="raised button-submit block emby-button">
                         <span>保存</span>

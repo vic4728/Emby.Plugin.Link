@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>Emby.Plugin.Link.Tests</RootNamespace>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <!--
+    只测纯逻辑类。刻意「源码链接」而不是 ProjectReference：
+    插件工程是 netstandard2.0 且编译期引用 Emby.Api / MediaBrowser.Controller，
+    引用整个插件会把 Emby 程序集拖进测试进程，而这两个类并不需要它们。
+  -->
+  <ItemGroup>
+    <Compile Include="..\..\MediaInfo\MediaInfoRefreshGuard.cs" Link="Linked\MediaInfoRefreshGuard.cs" />
+    <Compile Include="..\..\MediaInfo\RefreshActionClassifier.cs" Link="Linked\RefreshActionClassifier.cs" />
+  </ItemGroup>
+
+</Project>
