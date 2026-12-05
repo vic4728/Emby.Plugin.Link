@@ -92,6 +92,26 @@
                     </div>
                 </div>
 
+                <h2>中文搜索增强（Link 2.0）</h2>
+
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label>
+                        <input type="checkbox" is="emby-checkbox" class="chkChineseSearch" />
+                        <span>启用中文搜索增强</span>
+                    </label>
+                    <div class="fieldDescription">
+                        支持拼音全拼/首字母（liulangdiqiu / lldq）、繁体搜简体（權力→权力的游戏）、
+                        演员名搜索，并按相关性排序。关闭后使用 Emby 原生搜索（仅前缀匹配）。
+                    </div>
+                </div>
+
+                <div class="inputContainer">
+                    <label class="inputLabel" for="numSearchMaxResults">搜索结果上限</label>
+                    <input id="numSearchMaxResults" name="numSearchMaxResults" type="number" is="emby-input"
+                           class="numSearchMaxResults emby-input" label="搜索结果上限" min="20" max="1000" step="20" />
+                    <div class="fieldDescription">每次搜索注入给 Emby 的最大条目数，一般无需调整</div>
+                </div>
+
                 <h2>媒体信息回填（Link 2.0）</h2>
 
                 <div class="inputContainer">

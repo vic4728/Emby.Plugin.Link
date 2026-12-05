@@ -19,6 +19,8 @@ define(['baseView', 'loading', 'globalize'], function (BaseView, loading, global
         page.querySelector('.numRestoreDelayRoot').value = config.RestoreDelayRootSeconds || 12;
         page.querySelector('.numRestoreConcurrency').value = config.RestoreConcurrency || 4;
         page.querySelector('.chkAllowDowngrade').checked = config.AllowStreamDowngrade === true;
+        page.querySelector('.chkChineseSearch').checked = config.EnableChineseSearch !== false;
+        page.querySelector('.numSearchMaxResults').value = config.ChineseSearchMaxResults || 200;
         loading.hide();
     }
 
@@ -44,6 +46,8 @@ define(['baseView', 'loading', 'globalize'], function (BaseView, loading, global
             config.RestoreDelayRootSeconds = parseInt(page.querySelector('.numRestoreDelayRoot').value, 10);
             config.RestoreConcurrency = parseInt(page.querySelector('.numRestoreConcurrency').value, 10);
             config.AllowStreamDowngrade = page.querySelector('.chkAllowDowngrade').checked;
+            config.EnableChineseSearch = page.querySelector('.chkChineseSearch').checked;
+            config.ChineseSearchMaxResults = parseInt(page.querySelector('.numSearchMaxResults').value, 10);
 
             // 0 是合法值（= 不等待），但不能是 NaN：手输空值时回落到默认值，避免存成 0 秒把 12s 那个「等一季探完」的语义抹掉
             if (isNaN(config.RestoreDelayEpisodeSeconds)) {
@@ -54,6 +58,10 @@ define(['baseView', 'loading', 'globalize'], function (BaseView, loading, global
             }
             if (!config.RestoreConcurrency || config.RestoreConcurrency < 1) {
                 config.RestoreConcurrency = 4;
+            }
+            // 搜索结果上限：20 起步（低于 20 没意义），NaN/越界回落默认
+            if (isNaN(config.ChineseSearchMaxResults) || config.ChineseSearchMaxResults < 20) {
+                config.ChineseSearchMaxResults = 200;
             }
 
             ApiClient.updatePluginConfiguration(pluginId, config).then(function (result) {

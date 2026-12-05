@@ -391,6 +391,19 @@ namespace Emby.Plugin.Link.Search
                 }
             }
 
+            // 人员查询的实测成本（team-lead 2026-12-06 要求的数字）：
+            // rebuild 一次全量拉取的 GetItemPeople 累计耗时与次数，写日志留痕。
+            // 若未来这个数超过 50ms 再考虑 itemPeople2 批量查询，否则不值得。
+            var (peopleMs, peopleCount) = SearchDocMapper.DrainPeopleQueryStats();
+            if (peopleCount > 0)
+            {
+                _logger.Info(
+                    "Search: 人员点查统计 {0} 次 / {1}ms（均值 {2:F2} ms/次）",
+                    peopleCount,
+                    peopleMs.ToString(CultureInfo.InvariantCulture),
+                    (double)peopleMs / peopleCount);
+            }
+
             return docs;
         }
 

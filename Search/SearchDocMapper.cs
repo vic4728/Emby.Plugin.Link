@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using Emby.Plugin.Link.ChineseSearch;
@@ -49,14 +50,31 @@ namespace Emby.Plugin.Link.Search
             };
         }
 
+        /// <summary>全量重建期间人员查询的累计耗时（毫秒）。线程安全（Interlocked）。诊断「要不要批量查询」用。</summary>
+        private static long _peopleQueryMilliseconds;
+
+        /// <summary>全量重建期间人员查询的累计次数。</summary>
+        private static long _peopleQueryCount;
+
+        /// <summary>
+        /// 读取并清零人员查询的耗时/次数统计（rebuild 结束时调用一次）。
+        /// </summary>
+        /// <returns>(总耗时毫秒, 查询次数)。</returns>
+        public static (long Milliseconds, long Count) DrainPeopleQueryStats()
+        {
+            var ms = Interlocked.Exchange(ref _peopleQueryMilliseconds, 0);
+            var count = Interlocked.Exchange(ref _peopleQueryCount, 0);
+            return (ms, count);
+        }
+
         /// <summary>
         /// 取条目的前 N 个人员名。
         /// <para>
         /// <b>BaseItem 没有 People 属性</b>——人员存在 <c>itemPeople2</c> 表里，读取入口是
         /// <c>ILibraryManager.GetItemPeople(BaseItem)</c>（内部判 SupportsPeople，
         /// 不支持就返回空列表，Movie/Series/Episode 支持）。查询一次是一次 SQLite 读，
-        /// 171 条全量 = 171 次轻查询（单主键索引点查），启动路径可接受；
-        /// 若未来规模上来再改成 itemPeople2 批量查询。
+        /// 每次耗时计入 <see cref="DrainPeopleQueryStats"/>：171 条全量 ≈ 171 次单主键点查，
+        /// 累计耗时若仍 <5ms 就不值得批量化；超过 50ms 才考虑改 itemPeople2 一次批量。
         /// </para>
         /// </summary>
         /// <param name="item">Emby 条目。</param>
@@ -70,14 +88,22 @@ namespace Emby.Plugin.Link.Search
             }
 
             System.Collections.Generic.List<PersonInfo> people;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 people = libraryManager.GetItemPeople(item);
             }
             catch
             {
+                sw.Stop();
+                Interlocked.Add(ref _peopleQueryMilliseconds, sw.ElapsedMilliseconds);
+                Interlocked.Increment(ref _peopleQueryCount);
                 return Array.Empty<string>();
             }
+
+            sw.Stop();
+            Interlocked.Add(ref _peopleQueryMilliseconds, sw.ElapsedMilliseconds);
+            Interlocked.Increment(ref _peopleQueryCount);
 
             if (people == null || people.Count == 0)
             {
