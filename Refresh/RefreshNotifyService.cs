@@ -7,6 +7,7 @@ using Emby.Plugin.Link.Media;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Model.IO;
 using MediaBrowser.Model.Logging;
 
 namespace Emby.Plugin.Link.Refresh
@@ -232,23 +233,18 @@ namespace Emby.Plugin.Link.Refresh
                 return;
             }
 
-            var directoryService = HostingHost.Resolve<IDirectoryService>();
-            var refreshOptions = new MetadataRefreshOptions(directoryService)
+            // 真机 4.10 实测：SimpleInjector 不注册 IDirectoryService，HostingHost.Resolve<IDirectoryService>()
+            // 会抛 ActivationException。Emby 核心 ItemRefreshService.QueueRefresh 是「new DirectoryService(IFileSystem)」
+            // 直构（ilprobe 已核实），这里对齐核心做法，不用 DI 解析 DirectoryService。
+            MetadataRefreshOptions refreshOptions;
+            try
             {
-                EnableRemoteContentProbe = false
-            };
-
-            if (reScrape)
-            {
-                refreshOptions.MetadataRefreshMode = MetadataRefreshMode.FullRefresh;
-                refreshOptions.ReplaceAllMetadata = true;
-                refreshOptions.ForceSave = true;
+                refreshOptions = BuildRefreshOptions(reScrape);
             }
-            else
+            catch (Exception ex)
             {
-                refreshOptions.MetadataRefreshMode = MetadataRefreshMode.Default;
-                refreshOptions.ReplaceAllMetadata = false;
-                refreshOptions.ForceSave = false;
+                Error("LinkRefreshNotify: 构造刷新选项失败 itemId={0}: {1}", item.InternalId, ex.Message);
+                return;
             }
 
             var itemId = item.InternalId;
@@ -268,6 +264,37 @@ namespace Emby.Plugin.Link.Refresh
                     SingletonManager.SuppressEvents = false;
                 }
             });
+        }
+
+        /// <summary>
+        /// 构造刷新选项。4.10 无 IDirectoryService 注册，改走 IFileSystem → new DirectoryService(IFileSystem)
+        /// （对齐 Emby 核心 <c>ItemRefreshService.QueueRefresh</c> 的直构方式）。
+        /// </summary>
+        /// <param name="reScrape">true=FullRefresh+ReplaceAllMetadata 重刮；false=Default 重扫读 NFO。</param>
+        /// <returns>刷新选项。</returns>
+        private static MetadataRefreshOptions BuildRefreshOptions(bool reScrape)
+        {
+            var fileSystem = HostingHost.Resolve<IFileSystem>();
+            var directoryService = new DirectoryService(fileSystem);
+            var refreshOptions = new MetadataRefreshOptions(directoryService)
+            {
+                EnableRemoteContentProbe = false
+            };
+
+            if (reScrape)
+            {
+                refreshOptions.MetadataRefreshMode = MetadataRefreshMode.FullRefresh;
+                refreshOptions.ReplaceAllMetadata = true;
+                refreshOptions.ForceSave = true;
+            }
+            else
+            {
+                refreshOptions.MetadataRefreshMode = MetadataRefreshMode.Default;
+                refreshOptions.ReplaceAllMetadata = false;
+                refreshOptions.ForceSave = false;
+            }
+
+            return refreshOptions;
         }
 
         /// <summary>回填调度：复用 <see cref="MediaInfoRestoreService.Trigger"/>，不重写回填管线。</summary>
