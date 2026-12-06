@@ -403,84 +403,22 @@ namespace Emby.Plugin.Link.Patching
                 entry.Reason = "Patch 抛异常：" + ex.GetType().Name + ": " + ex.Message;
             }
 
-            // 3) 断言：GetPatchedMethods() 必须包含目标方法，且 GetPatchInfo 的前缀计数符合预期
-            var inPatchedList = false;
-            var prefixCount = 0;
-            var postfixCount = 0;
-            string owner = null;
+            // 3) 断言（owner 包含判断口径，2026-12-06 探针窗口定稿——与 11 点共用同一逻辑）
+            var assert = AssertPatched(harmony, target);
 
-            try
-            {
-                // 注意 2.4.2 的 API 形态：GetPatchedMethods() 是**实例**方法，
-                // 而 GetPatchInfo(method) 是**静态**方法（网上教程常写反，写错分别是 CS0120 / CS0176）
-                var patchedMethods = harmony.GetPatchedMethods();
-                if (patchedMethods != null)
-                {
-                    foreach (var method in patchedMethods)
-                    {
-                        if (method == target)
-                        {
-                            inPatchedList = true;
-                            break;
-                        }
-                    }
-                }
+            entry.PrefixCount = assert.PrefixCount;
+            entry.PostfixCount = assert.PostfixCount;
+            entry.Owner = assert.Owner;
 
-                var info = HarmonyLib.Harmony.GetPatchInfo(target);
-                if (info != null)
-                {
-                    if (info.Prefixes != null)
-                    {
-                        prefixCount = info.Prefixes.Count;
-                        foreach (var patch in info.Prefixes)
-                        {
-                            if (patch != null && !string.IsNullOrEmpty(patch.owner))
-                            {
-                                owner = string.IsNullOrEmpty(owner) ? patch.owner : owner + "," + patch.owner;
-                            }
-                        }
-                    }
-
-                    if (info.Postfixes != null)
-                    {
-                        postfixCount = info.Postfixes.Count;
-                        foreach (var patch in info.Postfixes)
-                        {
-                            if (patch != null && !string.IsNullOrEmpty(patch.owner))
-                            {
-                                owner = string.IsNullOrEmpty(owner) ? patch.owner : owner + "," + patch.owner;
-                            }
-                        }
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                entry.Reason = "断言抛异常：" + ex.GetType().Name + ": " + ex.Message;
-            }
-
-            entry.PrefixCount = prefixCount;
-            entry.PostfixCount = postfixCount;
-            entry.Owner = owner;
-
-            const int expectedPrefixes = 1;
-            const int expectedPostfixes = 0;
-
-            if (inPatchedList && prefixCount >= expectedPrefixes && postfixCount == expectedPostfixes)
+            if (assert.InPatchedList && assert.OwnerContainsSelf)
             {
                 entry.Installed = true;
-                Include(logger, PatchRefreshItem, TargetRefreshItemPost, prefixCount, postfixCount, owner);
+                Include(logger, PatchRefreshItem, TargetRefreshItemPost, assert.PrefixCount, assert.PostfixCount, assert.Owner);
             }
             else
             {
                 entry.Installed = false;
-                var detail = string.Format(
-                    "断言失败：patchedMethods.Contains={0}（期望 true）, prefix={1}（期望 {2}）, postfix={3}（期望 {4}）",
-                    inPatchedList,
-                    prefixCount,
-                    expectedPrefixes,
-                    postfixCount,
-                    expectedPostfixes);
+                var detail = assert.DescribeFailure();
                 entry.Reason = string.IsNullOrEmpty(entry.Reason)
                     ? (patchApplied ? detail : "Patch 未执行且未抛异常")
                     : entry.Reason + "；" + detail;
@@ -589,13 +527,16 @@ namespace Emby.Plugin.Link.Patching
                     entry.Reason = "Patch 抛异常：" + ex.GetType().Name + ": " + ex.Message;
                 }
 
-                // 断言（RefreshItem 同款）：GetPatchedMethods 包含 + prefix==1 + postfix==0 + owner 正确
-                var assert = AssertPatched(harmony, target, 1, 0);
+                // 断言（owner 包含判断口径，与 RefreshItem 共用同一逻辑）：
+                // 目标在 GetPatchedMethods 里 + owner 列表含 vicetk.link.harmony 即算生效。
+                // prefix/postfix 绝对计数只记账不判定——第三方共存时（探针窗口实测 prefix=2 postfix=1）
+                // 绝对计数必然误报。
+                var assert = AssertPatched(harmony, target);
                 entry.PrefixCount = assert.PrefixCount;
                 entry.PostfixCount = assert.PostfixCount;
                 entry.Owner = assert.Owner;
 
-                if (assert.InPatchedList && assert.PrefixCount >= 1 && assert.PostfixCount == 0)
+                if (assert.InPatchedList && assert.OwnerContainsSelf)
                 {
                     entry.Installed = true;
                     okCount++;
@@ -605,8 +546,8 @@ namespace Emby.Plugin.Link.Patching
                 {
                     entry.Installed = false;
                     entry.Reason = string.IsNullOrEmpty(entry.Reason)
-                        ? assert.DescribeFailure(1, 0)
-                        : entry.Reason + "；" + assert.DescribeFailure(1, 0);
+                        ? assert.DescribeFailure()
+                        : entry.Reason + "；" + assert.DescribeFailure();
                     Error(logger, "{0}: 补丁未生效（{1}）", entryName, entry.Reason);
                 }
 
@@ -707,33 +648,41 @@ namespace Emby.Plugin.Link.Patching
             public int PostfixCount;
             public string Owner;
 
-            /// <summary>生成「断言失败」的一句话描述。</summary>
-            /// <param name="wantPrefix">期望前缀数。</param>
-            /// <param name="wantPostfix">期望后缀数。</param>
+            /// <summary>
+            /// owner 列表里是否含本插件（<see cref="HarmonyId"/>）。
+            /// **多补丁共存场景的判定基础**：绝对计数（prefix==1 && postfix==0）在
+            /// 第三方也补同一方法时必然误报（探针窗口实测：探针 6 点重叠 →
+            /// prefix=2 postfix=1 → 6 个点误报「未生效」，但 owner 里 vicetk.link.harmony 都在）。
+            /// </summary>
+            public bool OwnerContainsSelf;
+
+            /// <summary>
+            /// 按新口径生成断言失败描述。prefix 绝对数不再出现在期望里（共存时它是别人家的），
+            /// 只报「目标在不在 patchedMethods + 自己的 owner 在不在」。
+            /// </summary>
             /// <returns>描述文本。</returns>
-            public string DescribeFailure(int wantPrefix, int wantPostfix)
+            public string DescribeFailure()
             {
                 return string.Format(
                     CultureInfo.InvariantCulture,
-                    "断言失败：patchedMethods.Contains={0}（期望 true）, prefix={1}（期望 {2}）, postfix={3}（期望 {4}）",
+                    "断言失败：patchedMethods.Contains={0}（期望 true）, owner 含 vicetk.link.harmony={1}（期望 true）, prefix 总数={2}（共存时含第三方，不判）",
                     InPatchedList,
-                    PrefixCount,
-                    wantPrefix,
-                    PostfixCount,
-                    wantPostfix);
+                    OwnerContainsSelf,
+                    PrefixCount);
             }
         }
 
         /// <summary>
-        /// 装配后断言：目标在 <c>GetPatchedMethods()</c> 里、prefix/postfix 计数符合预期、owner 是自己。
+        /// 装配后断言。**owner 包含判断口径**（探针窗口 2026-12-06 定稿）：
+        /// 「已生效」= 目标在 <c>GetPatchedMethods()</c> 里 + owner 列表含本插件。
+        /// **不再用绝对计数**（prefix==1 && postfix==0）——第三方共存时 prefix&gt;1 / postfix&gt;0 属正常，
+        /// 绝对计数必然误报（实测见 <see cref="PatchAssert.OwnerContainsSelf"/>）。
         /// 2.4.2 的 API 形态：GetPatchedMethods() 是**实例**方法，GetPatchInfo(method) 是**静态**方法。
         /// </summary>
         /// <param name="harmony">Harmony 实例。</param>
         /// <param name="target">目标方法。</param>
-        /// <param name="wantPrefix">期望前缀数。</param>
-        /// <param name="wantPostfix">期望后缀数。</param>
         /// <returns>断言快照。</returns>
-        private static PatchAssert AssertPatched(HarmonyLib.Harmony harmony, MethodInfo target, int wantPrefix, int wantPostfix)
+        private static PatchAssert AssertPatched(HarmonyLib.Harmony harmony, MethodInfo target)
         {
             var result = new PatchAssert();
             try
@@ -757,6 +706,11 @@ namespace Emby.Plugin.Link.Patching
                         {
                             if (patch != null && !string.IsNullOrEmpty(patch.owner))
                             {
+                                if (string.Equals(patch.owner, HarmonyId, StringComparison.Ordinal))
+                                {
+                                    result.OwnerContainsSelf = true;
+                                }
+
                                 result.Owner = string.IsNullOrEmpty(result.Owner)
                                     ? patch.owner
                                     : result.Owner + "," + patch.owner;
@@ -771,6 +725,13 @@ namespace Emby.Plugin.Link.Patching
                         {
                             if (patch != null && !string.IsNullOrEmpty(patch.owner))
                             {
+                                if (string.Equals(patch.owner, HarmonyId, StringComparison.Ordinal))
+                                {
+                                    // 本插件的 postfix 也算 owner 命中（RefreshItem 只装 prefix，
+                                    // 但万一将来某点装了 postfix，同样证明「我们的补丁在」）
+                                    result.OwnerContainsSelf = true;
+                                }
+
                                 result.Owner = string.IsNullOrEmpty(result.Owner)
                                     ? patch.owner
                                     : result.Owner + "," + patch.owner;
