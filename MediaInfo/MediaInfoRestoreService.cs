@@ -6,7 +6,6 @@ using System.Threading.Tasks;
 using Emby.Plugin.Link.Link;
 using Emby.Plugin.Link.Patching;
 using MediaBrowser.Controller.Entities;
-using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Logging;
 using MediaBrowser.Model.Serialization;
@@ -221,20 +220,24 @@ namespace Emby.Plugin.Link.Media
         }
 
         /// <summary>
-        /// 按条目类型排延迟：电影/分集 3s，剧集根/季/合集 12s，其他类型不排。
+        /// 按条目类型排延迟：电影/分集 3s，剧集根/季/合集/库文件夹 12s，其他类型不排。
         /// </summary>
         /// <param name="item">条目。</param>
         private void ScheduleItem(BaseItem item)
         {
-            if (item is Episode || item is MediaBrowser.Controller.Entities.Movies.Movie)
+            var kind = MediaInfoRestoreKindClassifier.Classify(item);
+
+            if (kind == MediaInfoRestoreKind.Leaf)
             {
                 Schedule(item.InternalId, GetEpisodeDelaySeconds(), false);
                 return;
             }
 
-            if (item is Series || item is Season || item is BoxSet)
+            if (kind == MediaInfoRestoreKind.Root)
             {
                 // 根级更新常常只带根、不带子项，光对根回填等于什么都没做 → 必须排整棵树。
+                // 库级（CollectionFolder）刷新同理：RefreshItem.Id 是库文件夹，只有递归整树
+                // 才能覆盖到库下的每个 Movie/Episode（用户验收第 9 步「emby更新媒体数据」）。
                 Schedule(item.InternalId, GetRootDelaySeconds(), true);
                 return;
             }

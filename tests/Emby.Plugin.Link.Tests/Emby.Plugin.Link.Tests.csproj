@@ -29,6 +29,9 @@
     <Compile Include="..\..\MediaInfo\MediaInfoRefreshGuard.cs" Link="Linked\MediaInfoRefreshGuard.cs" />
     <Compile Include="..\..\MediaInfo\RefreshActionClassifier.cs" Link="Linked\RefreshActionClassifier.cs" />
     <Compile Include="..\..\MediaInfo\StreamWriteDecision.cs" Link="Linked\StreamWriteDecision.cs" />
+    <!-- 回填条目类型分类器：纯类型判断，依赖 MediaBrowser.Controller（测试工程经
+         MediaBrowser.Server.Core 传递引用，已可编译），源码链接进测试进程。 -->
+    <Compile Include="..\..\MediaInfo\MediaInfoRestoreKind.cs" Link="Linked\MediaInfoRestoreKind.cs" />
     <!-- T03 播放三件套（PlaybackEdge/HalfwayTracker/ProgressRateLimiter/HalfwayThreshold）：零 Emby 依赖 -->
     <Compile Include="..\..\Events\PlaybackGuards.cs" Link="Linked\PlaybackGuards.cs" />
     <!-- T03 DTO：System.Serializable 无 Emby 依赖（EventDto.cs 里只有 BCL 引用） -->
