@@ -1,0 +1,423 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Emby.Plugin.Link.Controllers;
+using Emby.Plugin.Link.Media;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Providers;
+using MediaBrowser.Model.Logging;
+
+namespace Emby.Plugin.Link.Refresh
+{
+    /// <summary>
+    /// 刷新通知编排层：把 VICETK 下发的片目清单，翻译成「刷新 + 媒体信息回填」的进程内动作。
+    ///
+    /// 复用而不重写：<see cref="IProviderManager.RefreshFullItem"/>（刷新，先例 LinkController.RefreshItem）、
+    /// <see cref="MediaInfoRestoreService.Trigger"/>（回填调度）、<see cref="MediaInfoRestoreKindClassifier"/>（分类）。
+    ///
+    /// 关键语义：
+    /// <list type="bullet">
+    /// <item>added：叶子（Movie/Episode）刷单条目；其余刷所属 CollectionFolder 整库（等价 embyAddCanRefreshItem）。</item>
+    /// <item>deleted：<see cref="RefreshResolver.BuildDeleteOptions"/> 只删条目不碰磁盘。</item>
+    /// <item>updated：契约预留（本期 Go 侧不启用），已存在条目照刷。</item>
+    /// </list>
+    /// </summary>
+    public class RefreshNotifyService
+    {
+        /// <summary>已排入「单条目刷新 + 回填」。</summary>
+        public const string StatusScheduled = "scheduled";
+
+        /// <summary>已排入「库级刷新 + 整树回填」。</summary>
+        public const string StatusLibraryRefresh = "library-refresh";
+
+        /// <summary>条目已从 Emby 移除。</summary>
+        public const string StatusDeleted = "deleted";
+
+        /// <summary>路径/条目找不到。</summary>
+        public const string StatusNotFound = "not-found";
+
+        /// <summary>类型不处理。</summary>
+        public const string StatusSkipped = "skipped";
+
+        /// <summary>动作：新增。</summary>
+        public const string ActionAdded = "added";
+
+        /// <summary>动作：更新（本期仅契约预留）。</summary>
+        public const string ActionUpdated = "updated";
+
+        /// <summary>动作：删除。</summary>
+        public const string ActionDeleted = "deleted";
+
+        private const int MaxItemsPerRequest = 500;
+
+        private readonly ILibraryManager _libraryManager;
+        private readonly ILogger _logger;
+
+        /// <summary>构造编排服务。</summary>
+        /// <param name="libraryManager">媒体库管理器。</param>
+        /// <param name="logManager">日志管理器。</param>
+        public RefreshNotifyService(ILibraryManager libraryManager, ILogManager logManager)
+        {
+            _libraryManager = libraryManager;
+            _logger = logManager == null ? null : logManager.GetLogger(GetType().ToString());
+        }
+
+        /// <summary>
+        /// 逐条处理片目清单。**快速返回**：刷新是 fire-and-forget（Task.Run），回填是延迟调度（Trigger），
+        /// 本方法不 await 刷新完成，只做「解析 → 决策 → 排队」。
+        /// </summary>
+        /// <param name="items">片目清单。</param>
+        /// <returns>逐条结果。</returns>
+        public List<LinkRefreshNotifyResult> Process(List<LinkRefreshNotifyItem> items)
+        {
+            var results = new List<LinkRefreshNotifyResult>();
+
+            if (items == null || items.Count == 0)
+            {
+                return results;
+            }
+
+            var count = items.Count > MaxItemsPerRequest ? MaxItemsPerRequest : items.Count;
+            if (items.Count > MaxItemsPerRequest)
+            {
+                Warn("LinkRefreshNotify: 单批 {0} 条超过上限 {1}，仅处理前 {1} 条", items.Count, MaxItemsPerRequest);
+            }
+
+            for (var i = 0; i < count; i++)
+            {
+                var item = items[i];
+                if (item == null)
+                {
+                    continue;
+                }
+
+                results.Add(ProcessItem(item));
+            }
+
+            return results;
+        }
+
+        private LinkRefreshNotifyResult ProcessItem(LinkRefreshNotifyItem item)
+        {
+            var action = NormalizeAction(item.Action);
+            var result = new LinkRefreshNotifyResult
+            {
+                Path = item.Path,
+                ItemId = item.ItemId,
+                Action = string.IsNullOrEmpty(action) ? item.Action : action
+            };
+
+            if (string.IsNullOrWhiteSpace(item.Path) && string.IsNullOrWhiteSpace(item.ItemId))
+            {
+                result.Status = StatusNotFound;
+                result.Reason = "missing-path";
+                return result;
+            }
+
+            if (action == ActionDeleted)
+            {
+                var deleted = DeleteEntry(item.Path);
+                result.Status = deleted > 0 ? StatusDeleted : StatusNotFound;
+                result.Reason = deleted > 0 ? "entry-removed" : "not-found";
+                return result;
+            }
+
+            if (action != ActionAdded && action != ActionUpdated)
+            {
+                result.Status = StatusSkipped;
+                result.Reason = "unknown-action";
+                return result;
+            }
+
+            var resolved = ResolveItem(item);
+            var kind = MediaInfoRestoreKindClassifier.Classify(resolved);
+
+            if (action == ActionUpdated)
+            {
+                // 契约预留：已存在条目照刷（树级按 Root 走整树）。
+                if (resolved == null)
+                {
+                    result.Status = StatusNotFound;
+                    result.Reason = "not-found";
+                    return result;
+                }
+
+                var isRoot = kind == MediaInfoRestoreKind.Root;
+                RefreshEntry(resolved, item.ReScrape);
+                if (item.RestoreMedia)
+                {
+                    ScheduleRestore(resolved.InternalId, isRoot);
+                }
+
+                result.Status = isRoot ? StatusLibraryRefresh : StatusScheduled;
+                result.ItemId = resolved.Id.ToString("N");
+                result.Reason = isRoot ? "root-refresh" : "leaf-refresh";
+                return result;
+            }
+
+            // added —— 等价 embyAddCanRefreshItem：叶子刷单条目，其余刷库。
+            if (RefreshResolver.ShouldRefreshLeaf(kind))
+            {
+                RefreshEntry(resolved, item.ReScrape);
+                if (item.RestoreMedia)
+                {
+                    ScheduleRestore(resolved.InternalId, false);
+                }
+
+                result.Status = StatusScheduled;
+                result.ItemId = resolved.Id.ToString("N");
+                result.Reason = "leaf-refresh";
+                return result;
+            }
+
+            // Series/Season/Folder/null → 刷所属 CollectionFolder 整库。
+            var library = RefreshResolver.ResolveCollectionFolder(_libraryManager, item.Path, resolved);
+            if (library == null)
+            {
+                result.Status = StatusNotFound;
+                result.Reason = "library-not-found";
+                return result;
+            }
+
+            RefreshEntry(library, item.ReScrape);
+            if (item.RestoreMedia)
+            {
+                ScheduleRestore(library.InternalId, true);
+            }
+
+            result.Status = StatusLibraryRefresh;
+            result.ItemId = library.Id.ToString("N");
+            result.Reason = "root-refresh";
+            return result;
+        }
+
+        private BaseItem ResolveItem(LinkRefreshNotifyItem item)
+        {
+            // itemId 快路径：只按 GUID 解析（§11.4 ID 口径陷阱，禁 Convert.ToInt64(hex,16)）。
+            if (!string.IsNullOrEmpty(item.ItemId))
+            {
+                Guid guid;
+                if (Guid.TryParse(item.ItemId, out guid))
+                {
+                    var byId = GetItemById(guid);
+                    if (byId != null)
+                    {
+                        return byId;
+                    }
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(item.Path))
+            {
+                return null;
+            }
+
+            return RefreshResolver.ResolveByPath(_libraryManager, item.Path);
+        }
+
+        /// <summary>刷新执行（两档模式），fire-and-forget 对齐 <see cref="Controllers.LinkController.RefreshItem"/>。</summary>
+        private void RefreshEntry(BaseItem item, bool reScrape)
+        {
+            if (item == null)
+            {
+                return;
+            }
+
+            var providerManager = HostingHost.Resolve<IProviderManager>();
+            if (providerManager == null)
+            {
+                Error("LinkRefreshNotify: 无法解析 IProviderManager，跳过刷新 itemId={0}", item.InternalId);
+                return;
+            }
+
+            var directoryService = HostingHost.Resolve<IDirectoryService>();
+            var refreshOptions = new MetadataRefreshOptions(directoryService)
+            {
+                EnableRemoteContentProbe = false
+            };
+
+            if (reScrape)
+            {
+                refreshOptions.MetadataRefreshMode = MetadataRefreshMode.FullRefresh;
+                refreshOptions.ReplaceAllMetadata = true;
+                refreshOptions.ForceSave = true;
+            }
+            else
+            {
+                refreshOptions.MetadataRefreshMode = MetadataRefreshMode.Default;
+                refreshOptions.ReplaceAllMetadata = false;
+                refreshOptions.ForceSave = false;
+            }
+
+            var itemId = item.InternalId;
+            SingletonManager.SuppressEvents = true;
+            Task.Run(async () =>
+            {
+                try
+                {
+                    await providerManager.RefreshFullItem(item, refreshOptions, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    Error("LinkRefreshNotify: 刷新条目失败 {0}: {1}", itemId, ex.Message);
+                }
+                finally
+                {
+                    SingletonManager.SuppressEvents = false;
+                }
+            });
+        }
+
+        /// <summary>回填调度：复用 <see cref="MediaInfoRestoreService.Trigger"/>，不重写回填管线。</summary>
+        private void ScheduleRestore(long itemId, bool tree)
+        {
+            var restore = SingletonManager.Restore;
+            if (restore == null)
+            {
+                return;
+            }
+
+            try
+            {
+                restore.Trigger(itemId, tree);
+            }
+            catch (Exception ex)
+            {
+                Error("LinkRefreshNotify: 回填调度失败 itemId={0}: {1}", itemId, ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// 删除场景：找到该路径及其下所有条目（目录删除时），逐个只删条目、不碰磁盘。
+        /// </summary>
+        /// <param name="path">Emby 视角路径。</param>
+        /// <returns>实际删除的条目数。</returns>
+        private int DeleteEntry(string path)
+        {
+            if (_libraryManager == null || string.IsNullOrWhiteSpace(path))
+            {
+                return 0;
+            }
+
+            var targets = new List<BaseItem>();
+
+            // 精确命中（strm/媒体文件/目录条目本身）。
+            AddRange(targets, QueryItems(new InternalItemsQuery { Path = path }));
+
+            // 目录型删除：追加 PathStartsWith 覆盖子项（文件路径无子项，天然为空）。
+            AddRange(targets, QueryItems(new InternalItemsQuery { PathStartsWith = path.TrimEnd('/') + "/" }));
+
+            var deleted = 0;
+            foreach (var it in targets)
+            {
+                if (it == null)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    _libraryManager.DeleteItem(it, RefreshResolver.BuildDeleteOptions());
+                    deleted++;
+                    Info("LinkRefreshNotify: 已删除条目 {0} ({1})", it.InternalId, it.Path);
+                }
+                catch (Exception ex)
+                {
+                    Error("LinkRefreshNotify: 删除条目失败 {0} ({1}): {2}", it.InternalId, it.Path, ex.Message);
+                }
+            }
+
+            return deleted;
+        }
+
+        private BaseItem[] QueryItems(InternalItemsQuery query)
+        {
+            try
+            {
+                return _libraryManager.GetItemList(query);
+            }
+            catch (Exception ex)
+            {
+                Error("LinkRefreshNotify: 查询条目失败: {0}", ex.Message);
+                return null;
+            }
+        }
+
+        private void AddRange(List<BaseItem> target, BaseItem[] items)
+        {
+            if (items == null)
+            {
+                return;
+            }
+
+            foreach (var it in items)
+            {
+                if (it != null && !target.Contains(it))
+                {
+                    target.Add(it);
+                }
+            }
+        }
+
+        private BaseItem GetItemById(Guid guid)
+        {
+            try
+            {
+                return _libraryManager == null ? null : _libraryManager.GetItemById(guid);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        private static string NormalizeAction(string action)
+        {
+            return string.IsNullOrWhiteSpace(action) ? null : action.Trim().ToLowerInvariant();
+        }
+
+        private void Info(string format, params object[] args)
+        {
+            try
+            {
+                if (_logger != null)
+                {
+                    _logger.Info(format, args);
+                }
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private void Warn(string format, params object[] args)
+        {
+            try
+            {
+                if (_logger != null)
+                {
+                    _logger.Warn(format, args);
+                }
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private void Error(string format, params object[] args)
+        {
+            try
+            {
+                if (_logger != null)
+                {
+                    _logger.Error(format, args);
+                }
+            }
+            catch (Exception)
+            {
+            }
+        }
+    }
+}
