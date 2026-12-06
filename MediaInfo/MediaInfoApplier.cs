@@ -6,6 +6,7 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Persistence;
+using MediaBrowser.Model.Dlna;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Logging;
@@ -128,6 +129,8 @@ namespace Emby.Plugin.Link.Media
 
             if (newStreams != null)
             {
+                // D-2：先纠 Type（probe 链路 Emby 分类错误的兜底防线），再归一 Index。
+                MediaStreamMapper.NormalizeStreamTypes(newStreams);
                 MediaStreamMapper.NormalizeIndexes(newStreams);
             }
 
@@ -596,7 +599,13 @@ namespace Emby.Plugin.Link.Media
                         Path = probePath,
                         Protocol = MediaProtocol.File
                     },
-                    ExtractChapters = false
+                    ExtractChapters = false,
+
+                    // D-2 真机根因（2026-12-07）：不设 MediaType 时默认 DlnaProfileType.Audio(0)，
+                    // MediaProbeManager.GetMediaInfo 以 (int)MediaType == 0 判 isAudio=true，
+                    // ProbeResultNormalizer 对音频文件的所有 video 流一律标 EmbeddedImage(4)——
+                    // 主视频轨 hevc 被写成 EmbeddedImage 的直接原因。必须显式声明 Video。
+                    MediaType = DlnaProfileType.Video
                 };
 
                 var info = probeManager.GetMediaInfo(request, CancellationToken.None).GetAwaiter().GetResult();

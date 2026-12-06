@@ -44,6 +44,11 @@
          不能源码链接——它们只是对 ImageCore 的胶水委托。 -->
     <Compile Include="..\..\Images\ImageCore.cs" Link="Linked\ImageCore.cs" />
     <Compile Include="..\..\Images\ImageDtos.cs" Link="Linked\ImageDtos.cs" />
+    <!-- D-2 轨道类型规范化（NormalizeStreamTypes/DescribeTypes）：只依赖 MediaBrowser.Model.Entities.MediaStream
+         （测试工程经 MediaBrowser.Server.Core 传递引用可用），源码链接进测试进程。
+         同文件引用了 LinkMediaStreamDto（MapStreams），一并链接其唯一定义处 MediaInfoTarget.cs（纯 BCL 依赖）。 -->
+    <Compile Include="..\..\MediaInfo\MediaStreamMapper.cs" Link="Linked\MediaStreamMapper.cs" />
+    <Compile Include="..\..\MediaInfo\MediaInfoTarget.cs" Link="Linked\MediaInfoTarget.cs" />
   </ItemGroup>
 
   <!--

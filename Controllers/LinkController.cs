@@ -135,8 +135,17 @@ namespace Emby.Plugin.Link.Controllers
                 throw new ResourceNotFoundException("无法解析 IProviderManager");
             }
 
-            // 已核实构造重载：MetadataRefreshOptions(IDirectoryService)；IDirectoryService 从宿主解析
-            var directoryService = HostingHost.Resolve<MediaBrowser.Controller.Providers.IDirectoryService>();
+            // 已核实构造重载：MetadataRefreshOptions(IDirectoryService)。
+            // 4.10 SimpleInjector 不注册 IDirectoryService（真机实测抛 ActivationException，
+            // 同 RefreshNotifyService 1e3ceb7 的修法）：解析 IFileSystem → new DirectoryService(fileSystem) 直构，
+            // 对齐 Emby 核心 ItemRefreshService.QueueRefresh 的做法。
+            var fileSystem = HostingHost.Resolve<MediaBrowser.Model.IO.IFileSystem>();
+            if (fileSystem == null)
+            {
+                throw new ResourceNotFoundException("无法解析 IFileSystem");
+            }
+
+            var directoryService = new MediaBrowser.Controller.Providers.DirectoryService(fileSystem);
             var refreshOptions = new MediaBrowser.Controller.Providers.MetadataRefreshOptions(directoryService)
             {
                 ForceSave = true,
