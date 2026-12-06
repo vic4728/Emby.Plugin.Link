@@ -114,6 +114,41 @@
                     <div class="fieldDescription">指数退避：2s → 4s → 8s → … 封顶 60s。VICETK 恢复后自动续传。默认 2000。</div>
                 </div>
 
+                <h2>图片获取器</h2>
+
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label>
+                        <input type="checkbox" is="emby-checkbox" class="chkImageProvider" />
+                        <span>启用 VICETK 图片获取器（EnableImageProvider）</span>
+                    </label>
+                    <div class="fieldDescription">
+                        关闭后 Emby「图像获取器」下拉不再出现 VICETK Images，已写的图保留。
+                    </div>
+                </div>
+
+                <div class="selectContainer">
+                    <label class="selectLabel" for="selImageDownloadMode">图片下载模式</label>
+                    <select is="emby-select" id="selImageDownloadMode" name="selImageDownloadMode"
+                            class="selImageDownloadMode emby-select" label="图片下载模式">
+                        <option value="respect">尊重库设置（respect，推荐）</option>
+                        <option value="download">总是下载（download）</option>
+                        <option value="stub">总是占位（stub）</option>
+                    </select>
+                    <div class="fieldDescription">
+                        respect = 按 Emby 库的"预先下载图像"设置决定；stub = 全部远程占位不落盘（省磁盘）；download = 全部落盘（离线可用）
+                    </div>
+                </div>
+
+                <div class="inputContainer">
+                    <label class="inputLabel" for="txtImageProxyAllowedHosts">图片代理允许的图床域名（逗号分隔）</label>
+                    <input id="txtImageProxyAllowedHosts" name="txtImageProxyAllowedHosts" type="text" is="emby-input"
+                           class="txtImageProxyAllowedHosts emby-input" label="图片代理允许的图床域名（逗号分隔）"
+                           placeholder="image.tmdb.org,assets.fanart.tv,doubanio.com" />
+                    <div class="fieldDescription">
+                        代理只从这些域名取图。改错会导致部分图裂；缺域名时 VICETK 日志会记录被拒的 host，照着加即可。
+                    </div>
+                </div>
+
                 <h2>高级（Link 2.0）</h2>
 
                 <div class="checkboxContainer checkboxContainer-withDescription">

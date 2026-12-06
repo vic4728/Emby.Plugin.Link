@@ -27,6 +27,9 @@ define(['baseView', 'loading', 'globalize'], function (BaseView, loading, global
         page.querySelector('.numEventQueueMax').value = config.EventQueueMax || 2000;
         page.querySelector('.txtManualEditUaIgnore').value = config.ManualEditUaIgnore || 'python-requests,python-urllib,ETK,VICETK,Go-http-client';
         page.querySelector('.numEventRetryInitialMs').value = config.EventRetryInitialMs || 2000;
+        page.querySelector('.chkImageProvider').checked = config.EnableImageProvider !== false;
+        page.querySelector('.selImageDownloadMode').value = config.ImageDownloadMode || 'respect';
+        page.querySelector('.txtImageProxyAllowedHosts').value = config.ImageProxyAllowedHosts || 'image.tmdb.org,assets.fanart.tv,doubanio.com';
         loading.hide();
     }
 
@@ -82,6 +85,10 @@ define(['baseView', 'loading', 'globalize'], function (BaseView, loading, global
             if (!config.EventRetryInitialMs || config.EventRetryInitialMs < 500) {
                 config.EventRetryInitialMs = 2000;
             }
+
+            config.EnableImageProvider = page.querySelector('.chkImageProvider').checked;
+            config.ImageDownloadMode = page.querySelector('.selImageDownloadMode').value || 'respect';
+            config.ImageProxyAllowedHosts = page.querySelector('.txtImageProxyAllowedHosts').value.trim();
             // 搜索结果上限：20 起步（低于 20 没意义），NaN/越界回落默认
             if (isNaN(config.ChineseSearchMaxResults) || config.ChineseSearchMaxResults < 20) {
                 config.ChineseSearchMaxResults = 200;

@@ -32,6 +32,9 @@ namespace Emby.Plugin.Link.Configuration
             EventQueueMax = 2000;
             ManualEditUaIgnore = "python-requests,python-urllib,ETK,VICETK,Go-http-client";
             EventRetryInitialMs = 2000;
+            EnableImageProvider = true;
+            ImageDownloadMode = "respect";
+            ImageProxyAllowedHosts = "image.tmdb.org,assets.fanart.tv,doubanio.com";
         }
 
         /// <summary>
@@ -185,5 +188,30 @@ namespace Emby.Plugin.Link.Configuration
         /// 指数退避：2s → 4s → 8s → … 封顶 60s；VICETK 恢复后自动续传、退避归零。
         /// </summary>
         public int EventRetryInitialMs { get; set; }
+
+        /// <summary>
+        /// 启用 VICETK 图片获取器（T04，默认开）。
+        /// 关闭后 Emby「图像获取器」下拉不再出现 VICETK Images，已写的图保留。
+        /// 同时是 P5（库默认配置）的前置：关闭时 P5 的 ImageFetchers 校验会 FAIL（provider-not-registered）。
+        /// </summary>
+        public bool EnableImageProvider { get; set; }
+
+        /// <summary>
+        /// 图片下载三态（T04，Q-1 裁决 rev5：默认 **respect** 而非 download）。
+        /// <list type="bullet">
+        /// <item>respect（推荐）= 按 Emby 库的「预先下载图像」设置决定——这是设计 §6.3 的原意
+        /// （ETK 原逻辑就是读库设置），download 默认会违背 DownloadImagesInAdvance=false 的用户意图；</item>
+        /// <item>stub = 全部远程占位不落盘（省磁盘）；</item>
+        /// <item>download = 全部落盘（离线可用）。</item>
+        /// </list>
+        /// </summary>
+        public string ImageDownloadMode { get; set; }
+
+        /// <summary>
+        /// 图片代理允许的图床域名（逗号分隔，R17 防线①）。
+        /// 代理只从这些域名取图。改错会导致部分图裂；缺域名时 VICETK 日志会记录被拒的 host，照着加即可。
+        /// **默认必须含 image.tmdb.org**（Q-2 裁决：保证「Emby 手动选的 TMDB 图」在默认配置下不裂）。
+        /// </summary>
+        public string ImageProxyAllowedHosts { get; set; }
     }
 }

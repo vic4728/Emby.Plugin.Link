@@ -90,8 +90,23 @@ namespace Emby.Plugin.Link.Link
         }
 
         /// <summary>
-        /// 声明「接下来 N 秒内该条目的变化是我自己写的」。失败返回 false，不抛异常。
+        /// 从插件配置构造（图片通道：<c>VicetkUrl</c> + <c>VicetkToken</c>，header 鉴权——
+        /// VICETK 的 images/imagePolicy 端点与 events 同契约（header），与 mediaInfo 的 query 形态各归各）。
         /// </summary>
+        /// <param name="logger">插件日志。</param>
+        /// <returns>客户端实例；VicetkUrl 未配置返回 null。</returns>
+        public static LinkClient ForImages(ILogger logger)
+        {
+            var configuration = Plugin.Instance == null ? null : Plugin.Instance.Configuration;
+            if (configuration == null || string.IsNullOrWhiteSpace(configuration.VicetkUrl))
+            {
+                return null;
+            }
+
+            return new LinkClient(configuration.VicetkUrl, configuration.VicetkToken, logger, null);
+        }
+
+        /// <summary>声明「接下来 N 秒内该条目的变化是我自己写的」。失败返回 false，不抛异常。</summary>
         /// <param name="itemId">Emby 内部 id。</param>
         /// <param name="seconds">抑制窗口秒数。</param>
         /// <returns>HTTP 2xx 返回 true。</returns>
@@ -194,6 +209,248 @@ namespace Emby.Plugin.Link.Link
             catch (Exception ex)
             {
                 Debug("Link: mediaInfo 调用失败 path={0}: {1}", embyPath, ex.Message);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// 取图片库策略：<c>GET {VicetkUrl}/api/emby/imagePolicy?path=&lt;Emby 路径&gt;</c>（T04）。
+        /// header 鉴权（images 契约）。失败返回 null（调用方回退内置默认规则，规格 §7）。
+        /// </summary>
+        /// <param name="embyPath">条目路径（口径①）。</param>
+        /// <param name="serializer">反序列化器。</param>
+        /// <returns>策略或 null。</returns>
+        public async Task<Images.ImagePolicyDto> GetImagePolicyAsync(string embyPath, IJsonSerializer serializer)
+        {
+            var json = await GetJsonAsync("api/emby/imagePolicy", embyPath).ConfigureAwait(false);
+            if (json == null || serializer == null)
+            {
+                return null;
+            }
+
+            try
+            {
+                return serializer.DeserializeFromString<Images.ImagePolicyDto>(json);
+            }
+            catch (Exception ex)
+            {
+                Debug("Link: imagePolicy 反序列化失败: {0}", ex.Message);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// 取图片库策略（T04，供 VicetkImagePolicy 调用）：GET imagePolicy + IJsonSerializer 反序列化。
+        /// </summary>
+        /// <param name="embyPath">条目路径。</param>
+        /// <param name="serializer">反序列化器。</param>
+        /// <returns>策略或 null。</returns>
+        public async Task<Images.ImagePolicyDto> GetImagePolicyTaskAsync(string embyPath, IJsonSerializer serializer)
+        {
+            var json = await GetJsonAsync("api/emby/imagePolicy", embyPath).ConfigureAwait(false);
+            if (json == null || serializer == null)
+            {
+                return null;
+            }
+
+            try
+            {
+                return serializer.DeserializeFromString<Images.ImagePolicyDto>(json);
+            }
+            catch (Exception ex)
+            {
+                Debug("Link: imagePolicy 反序列化失败: {0}", ex.Message);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// 取图片库策略（兼容包装）。
+        /// </summary>
+        /// <param name="embyPath">条目路径。</param>
+        /// <param name="serializer">反序列化器（此处固定 null——走 GetImagePolicyTaskAsync 重载）。</param>
+        /// <returns>策略或 null。</returns>
+        public Task<Images.ImagePolicyDto> GetImagePolicyAsync(string embyPath, object serializer)
+        {
+            return GetImagePolicyTaskAsync(embyPath, serializer as IJsonSerializer);
+        }
+
+        /// <summary>
+        /// 取图片候选：<c>GET {VicetkUrl}/api/emby/images?path=&amp;type=&amp;includeAllLanguages=</c>（T04）。
+        /// 失败返回 null（Provider 返回空集，规格 §3.2）。
+        /// </summary>
+        /// <param name="embyPath">条目路径。</param>
+        /// <param name="imageType">图片类型（可空 = 全部）。</param>
+        /// <param name="allLanguages">是否含全部语言（T05 手动搜图时 true）。</param>
+        /// <returns>候选集或 null。</returns>
+        public async Task<Images.ImageCandidatesDto> GetImagesAsync(string embyPath, string imageType, bool allLanguages)
+        {
+            if (string.IsNullOrEmpty(_baseUrl) || string.IsNullOrEmpty(embyPath))
+            {
+                return null;
+            }
+
+            if (_jsonSerializer == null)
+            {
+                Debug("Link: 缺少 IJsonSerializer，无法解析 images 响应");
+                return null;
+            }
+
+            var url = _baseUrl + "api/emby/images?token=" + Uri.EscapeDataString(_token)
+                + "&path=" + Uri.EscapeDataString(embyPath)
+                + "&includeAllLanguages=" + (allLanguages ? "true" : "false");
+            if (!string.IsNullOrEmpty(imageType))
+            {
+                url += "&type=" + Uri.EscapeDataString(imageType);
+            }
+
+            try
+            {
+                using (var request = new HttpRequestMessage(HttpMethod.Get, url))
+                {
+                    if (!string.IsNullOrEmpty(_token))
+                    {
+                        request.Headers.TryAddWithoutValidation("X-Link-Token", _token);
+                    }
+
+                    request.Headers.TryAddWithoutValidation("User-Agent", "Link-Plugin/" + Plugin.VersionString);
+
+                    using (var response = await SharedGet.SendAsync(request).ConfigureAwait(false))
+                    {
+                        if (!response.IsSuccessStatusCode)
+                        {
+                            Debug("Link: images 返回 HTTP {0}", (int)response.StatusCode);
+                            return null;
+                        }
+
+                        var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        if (string.IsNullOrWhiteSpace(json))
+                        {
+                            return null;
+                        }
+
+                        return _jsonSerializer.DeserializeFromString<Images.ImageCandidatesDto>(json);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug("Link: images 调用失败 path={0}: {1}", embyPath, ex.Message);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// 代理取图字节（T04 <c>GetImageResponse</c> 用）：GET 任意图源 URL，字节流返回。
+        /// **流式变体——原 ReadAsStringAsync 管道（mediaInfo 在用）不许动**（team-lead 派单第 1 条）。
+        /// 20MB 上限（R17 防线④；Go 侧代理已 LimitReader，这里双保险）。
+        /// </summary>
+        /// <param name="url">图源 URL。</param>
+        /// <returns>图片字节；失败 null。</returns>
+        public async Task<byte[]> GetImageBytesAsync(string url)
+        {
+            if (string.IsNullOrEmpty(_baseUrl) || string.IsNullOrEmpty(url))
+            {
+                return null;
+            }
+
+            try
+            {
+                using (var request = new HttpRequestMessage(HttpMethod.Get, url))
+                {
+                    if (!string.IsNullOrEmpty(_token))
+                    {
+                        request.Headers.TryAddWithoutValidation("X-Link-Token", _token);
+                    }
+
+                    request.Headers.TryAddWithoutValidation("User-Agent", "Link-Plugin/" + Plugin.VersionString);
+
+                    using (var response = await SharedGet.SendAsync(request).ConfigureAwait(false))
+                    {
+                        if (!response.IsSuccessStatusCode)
+                        {
+                            Debug("Link: 图片代理返回 HTTP {0}", (int)response.StatusCode);
+                            return null;
+                        }
+
+                        using (var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                        {
+                            using (var buffer = new System.IO.MemoryStream())
+                            {
+                                var chunk = new byte[81920];
+                                var read = 0;
+                                var total = 0L;
+                                while ((read = stream.Read(chunk, 0, chunk.Length)) > 0)
+                                {
+                                    total += read;
+                                    if (total > MaxImageBytes)
+                                    {
+                                        Debug("Link: 图片超过 {0} 字节上限，截断", MaxImageBytes);
+                                        return null;
+                                    }
+
+                                    buffer.Write(chunk, 0, read);
+                                }
+
+                                return buffer.ToArray();
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug("Link: 图片代理失败 url={0}: {1}", url, ex.Message);
+                return null;
+            }
+        }
+
+        /// <summary>代理取图字节上限（R17 防线④，20MB）。</summary>
+        public const long MaxImageBytes = 20L * 1024 * 1024;
+
+        /// <summary>
+        /// GET JSON 的公共管道（imagePolicy 用；images 因需附加参数自带管道）。
+        /// 整条路径 EscapeDataString（同 mediaInfo）。
+        /// </summary>
+        /// <param name="pathAndQuery">路径与固定 query。</param>
+        /// <param name="embyPath">条目路径参数。</param>
+        /// <returns>JSON 正文或 null。</returns>
+        private async Task<string> GetJsonAsync(string pathAndQuery, string embyPath)
+        {
+            if (string.IsNullOrEmpty(_baseUrl) || string.IsNullOrEmpty(embyPath))
+            {
+                return null;
+            }
+
+            var url = _baseUrl + pathAndQuery + "?token=" + Uri.EscapeDataString(_token)
+                + "&path=" + Uri.EscapeDataString(embyPath);
+
+            try
+            {
+                using (var request = new HttpRequestMessage(HttpMethod.Get, url))
+                {
+                    if (!string.IsNullOrEmpty(_token))
+                    {
+                        request.Headers.TryAddWithoutValidation("X-Link-Token", _token);
+                    }
+
+                    request.Headers.TryAddWithoutValidation("User-Agent", "Link-Plugin/" + Plugin.VersionString);
+
+                    using (var response = await SharedGet.SendAsync(request).ConfigureAwait(false))
+                    {
+                        if (!response.IsSuccessStatusCode)
+                        {
+                            Debug("Link: {0} 返回 HTTP {1}", pathAndQuery, (int)response.StatusCode);
+                            return null;
+                        }
+
+                        return await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug("Link: {0} 调用失败: {1}", pathAndQuery, ex.Message);
                 return null;
             }
         }

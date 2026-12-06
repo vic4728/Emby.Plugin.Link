@@ -148,6 +148,18 @@ namespace Emby.Plugin.Link.Media
                 WriteStreams(itemId, item, newStreams, oldStreams, result);
             }
 
+            // 第 4.5 步（T04）：图片应用。在 UpdateToRepository 之前、与媒体流共用同一次落库；
+            // 图片步骤失败不影响媒体流已写入的结果（Try/Catch 内聚，规格 §2.1）。
+            try
+            {
+                ApplyImages(item, target, result);
+            }
+            catch (Exception ex)
+            {
+                // 图片链路独立降级：不回滚媒体流、不影响条目字段（规格 §7 降级行为）
+                Error("Link: 图片应用失败（已跳过，媒体流不受影响）itemId={0}: {1}", itemId, ex.Message);
+            }
+
             // 第 5 步：条目级字段（**H15 拦下时也必须走**）。
             ApplyItemFields(item, newStreams, result, runTimeTicks, totalBitrate);
 
@@ -301,6 +313,119 @@ namespace Emby.Plugin.Link.Media
                 result.Reason = MediaInfoApplyResult.ReasonWriteFailed;
                 result.Error = ex.Message;
                 Error("Link: SaveMediaStreams 失败 itemId={0}: {1}", itemId, ex);
+            }
+        }
+
+        /// <summary>
+        /// 第 4.5 步（T04）：图片应用。策略 → 候选 → 打分 → 裁剪 → 按三态写入（占位/下载）。
+        /// **EnableImageProvider=false 时整步跳过**（规格 §4：关闭 = 下拉不出现 + 回填不带图）。
+        /// </summary>
+        /// <param name="item">条目。</param>
+        /// <param name="target">目标（取 Path 作为口径①）。</param>
+        /// <param name="result">结果对象。</param>
+        private void ApplyImages(BaseItem item, MediaInfoTarget target, MediaInfoApplyResult result)
+        {
+            var configuration = Plugin.Instance == null ? null : Plugin.Instance.Configuration;
+            if (configuration == null || !configuration.EnableImageProvider)
+            {
+                return;
+            }
+
+            if (item == null || string.IsNullOrEmpty(item.Path))
+            {
+                return;
+            }
+
+            var client = Link.LinkClient.ForImages(_logger);
+            if (client == null)
+            {
+                return; // VicetkUrl 未配置：图片链路静默禁用
+            }
+
+            var policy = new Images.VicetkImagePolicy(_libraryManager, null).Fetch(item.Path, client);
+            var mode = configuration.ImageDownloadMode;
+            var downloadInAdvance = ReadDownloadInAdvance(item);
+
+            // 遍历策略规则（每类型独立上限）
+            foreach (var rule in policy.Rules)
+            {
+                if (rule == null || string.IsNullOrEmpty(rule.Type))
+                {
+                    continue;
+                }
+
+                ImageType imageType;
+                if (!Enum.TryParse(rule.Type, true, out imageType))
+                {
+                    continue;
+                }
+
+                var response = client.GetImagesAsync(item.Path, rule.Type, false).GetAwaiter().GetResult();
+                if (response == null || response.Candidates == null || response.Candidates.Count == 0)
+                {
+                    continue; // 候选 0 条：跳过不报错（规格 §7）
+                }
+
+                var picked = Images.VicetkImagePolicy.Apply(response.Candidates, rule);
+                if (picked.Count == 0)
+                {
+                    continue;
+                }
+
+                // 先裁到上限（规格 §5 坑 1：index 有空洞会异常/丢图）
+                new Images.VicetkImagePolicy(_libraryManager, null).PruneImages(item, imageType, rule.Limit);
+
+                // 三态判定真下载张数（Q-1：默认 respect 跟库设置）
+                var downloadLimit = Images.VicetkImagePolicy.ComputeDownloadLimit(
+                    mode, downloadInAdvance, picked.Count, rule.Limit);
+
+                var vicetkBase = configuration.VicetkUrl;
+                for (var i = 0; i < picked.Count; i++)
+                {
+                    var candidate = picked[i];
+                    if (candidate == null || string.IsNullOrEmpty(candidate.Url))
+                    {
+                        continue;
+                    }
+
+                    if (i < downloadLimit)
+                    {
+                        // 真下载：走代理（缓存 + 白名单），落盘由 Emby 自己管理
+                        var bytes = client.GetImageBytesAsync(candidate.Url).GetAwaiter().GetResult();
+                        if (bytes == null)
+                        {
+                            // 下载失败 → 降级为占位（图照样显示，规格 §7）
+                            new Images.VicetkImagePolicy(_libraryManager, null).SaveImageStub(
+                                item, imageType, i, candidate.Url, vicetkBase, true);
+                        }
+                        else
+                        {
+                            Images.VicetkImagePolicy.SaveImageFromBytes(item, imageType, i, bytes);
+                        }
+                    }
+                    else
+                    {
+                        // 占位：远程 URL 直接当 Path（规格 §5 逐字形态）
+                        new Images.VicetkImagePolicy(_libraryManager, null).SaveImageStub(
+                            item, imageType, i, candidate.Url, vicetkBase, true);
+                    }
+                }
+            }
+        }
+
+        /// <summary>读库的 DownloadImagesInAdvance（respect 态用；读失败 = false = 全占位，保守方向）。</summary>
+        /// <param name="item">条目。</param>
+        /// <returns>库设置。</returns>
+        private bool ReadDownloadInAdvance(BaseItem item)
+        {
+            try
+            {
+                var options = _libraryManager == null ? null : _libraryManager.GetLibraryOptions(item);
+                return options != null && options.DownloadImagesInAdvance;
+            }
+            catch (Exception)
+            {
+                return false;
             }
         }
 

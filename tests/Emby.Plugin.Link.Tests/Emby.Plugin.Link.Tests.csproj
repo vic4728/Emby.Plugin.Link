@@ -33,6 +33,11 @@
     <Compile Include="..\..\Events\PlaybackGuards.cs" Link="Linked\PlaybackGuards.cs" />
     <!-- T03 DTO：System.Serializable 无 Emby 依赖（EventDto.cs 里只有 BCL 引用） -->
     <Compile Include="..\..\Events\EventDto.cs" Link="Linked\EventDto.cs" />
+    <!-- T04 图片纯逻辑核心（打分/占位URL/downloadLimit/嗅探/host提取）：零 Emby 依赖。
+         注意 VicetkImageProvider.cs 与 VicetkImagePolicy.cs 依赖 MediaBrowser.Controller，
+         不能源码链接——它们只是对 ImageCore 的胶水委托。 -->
+    <Compile Include="..\..\Images\ImageCore.cs" Link="Linked\ImageCore.cs" />
+    <Compile Include="..\..\Images\ImageDtos.cs" Link="Linked\ImageDtos.cs" />
   </ItemGroup>
 
   <!--
