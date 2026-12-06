@@ -198,6 +198,75 @@ namespace Emby.Plugin.Link.Link
             }
         }
 
+        /// <summary>
+        /// 出站单个行为事件：<c>POST {VicetkUrl}/api/emby/events</c>（T03 第 8 个方法）。
+        ///
+        /// **鉴权走 <c>X-Link-Token</c> 头**（与抑制端点同形态；VICETK 自己的接收端校验这个头。
+        /// 注意：VICETK 的 *mediaInfo* 端点只认 query token，是那个 handler 的特殊行为，
+        /// events 端点按契约 §4 用头——两种形态各归各，不要「统一」）。
+        ///
+        /// 序列化用 Emby 自带 <c>IJsonSerializer</c>（不许引 Newtonsoft / System.Text.Json）。
+        /// 失败（未配置 / 超时 / 非 2xx / 序列化异常）返回 false 不抛——契约 §4：
+        /// VICETK 侧 4xx/5xx 一律由调用方（relay 的 flush 循环）进重试队列。
+        /// </summary>
+        /// <param name="dto">事件 DTO。</param>
+        /// <returns>HTTP 2xx 返回 true。</returns>
+        public async Task<bool> PostEventAsync(object dto)
+        {
+            if (string.IsNullOrEmpty(_baseUrl))
+            {
+                Debug("Link: 未配置 VicetkUrl，跳过事件出站");
+                return false;
+            }
+
+            if (_jsonSerializer == null || dto == null)
+            {
+                Debug("Link: 缺少 IJsonSerializer 或事件为空，跳过事件出站");
+                return false;
+            }
+
+            string jsonBody;
+            try
+            {
+                jsonBody = _jsonSerializer.SerializeToString(dto);
+            }
+            catch (Exception ex)
+            {
+                Debug("Link: 事件序列化失败: {0}", ex.Message);
+                return false;
+            }
+
+            try
+            {
+                using (var request = new HttpRequestMessage(HttpMethod.Post, _baseUrl + "api/emby/events"))
+                {
+                    if (!string.IsNullOrEmpty(_token))
+                    {
+                        request.Headers.TryAddWithoutValidation("X-Link-Token", _token);
+                    }
+
+                    request.Headers.TryAddWithoutValidation("User-Agent", "Link-Plugin/" + Plugin.VersionString);
+                    request.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+
+                    using (var response = await SharedPost.SendAsync(request).ConfigureAwait(false))
+                    {
+                        if (response.IsSuccessStatusCode)
+                        {
+                            return true;
+                        }
+
+                        Debug("Link: events 出站返回 HTTP {0}", (int)response.StatusCode);
+                        return false;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug("Link: events 出站失败: {0}", ex.Message);
+                return false;
+            }
+        }
+
         private async Task<bool> PostAsync(string path, string jsonBody)
         {
             if (string.IsNullOrEmpty(_baseUrl))

@@ -26,6 +26,12 @@ namespace Emby.Plugin.Link.Configuration
             AllowStreamDowngrade = false;
             EnableChineseSearch = true;
             ChineseSearchMaxResults = 200;
+            EnableEventRelay = true;
+            EnableEventRelayAdvanced = false;
+            PlaybackRateLimitPerItem = 1;
+            EventQueueMax = 2000;
+            ManualEditUaIgnore = "python-requests,python-urllib,ETK,VICETK,Go-http-client";
+            EventRetryInitialMs = 2000;
         }
 
         /// <summary>
@@ -140,5 +146,44 @@ namespace Emby.Plugin.Link.Configuration
         /// 一般无需调整。
         /// </summary>
         public int ChineseSearchMaxResults { get; set; }
+
+        /// <summary>
+        /// 上报播放与评分事件（T03 规格 §3，默认开）。
+        /// 播放开始/暂停/看完/评分 → VICETK 记录观看历史。
+        /// 关闭后 VICETK 的「继续观看/最近播放」不再更新。
+        /// </summary>
+        public bool EnableEventRelay { get; set; }
+
+        /// <summary>
+        /// 上报元数据/图片/权限/合集变更（T03 规格 §3，默认 **关**，裁决 E-1）。
+        /// 默认关闭：VICETK 尚未消费这四类事件，开启只会产生无意义的网络请求。
+        /// 等 VICETK 支持后再开。**不降级转发**——不会转成台账事件塞给旧通道。
+        /// </summary>
+        public bool EnableEventRelayAdvanced { get; set; }
+
+        /// <summary>
+        /// 同一影片播放进度上报频率上限（次/秒，默认 1，R18 限流）。
+        /// 只对 PlaybackProgress 类（含 halfway）生效；快进拖动不会把 VICETK 打爆。
+        /// </summary>
+        public int PlaybackRateLimitPerItem { get; set; }
+
+        /// <summary>
+        /// 事件重试队列上限（条，默认 2000）。超限丢最老并打 Warn——
+        /// VICETK 长时间离线时的内存护栏（每条约 100B，2000 条 ≈ 200KB）。
+        /// </summary>
+        public int EventQueueMax { get; set; }
+
+        /// <summary>
+        /// 手动编辑 UA 排除表（逗号分隔，默认 5 项是安全底线，**不许减项**）：
+        /// 含这些字样的请求不算「用户手动编辑」。
+        /// **改错的后果**：把 VICETK 的自动写入误判为人工操作 → 对应影片被标记「用户已干预」→ 自动刮削永久停摆。
+        /// </summary>
+        public string ManualEditUaIgnore { get; set; }
+
+        /// <summary>
+        /// 事件上报失败重试基础间隔（毫秒，默认 2000）。
+        /// 指数退避：2s → 4s → 8s → … 封顶 60s；VICETK 恢复后自动续传、退避归零。
+        /// </summary>
+        public int EventRetryInitialMs { get; set; }
     }
 }

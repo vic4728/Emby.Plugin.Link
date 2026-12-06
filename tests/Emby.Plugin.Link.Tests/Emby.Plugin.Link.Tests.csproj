@@ -29,6 +29,10 @@
     <Compile Include="..\..\MediaInfo\MediaInfoRefreshGuard.cs" Link="Linked\MediaInfoRefreshGuard.cs" />
     <Compile Include="..\..\MediaInfo\RefreshActionClassifier.cs" Link="Linked\RefreshActionClassifier.cs" />
     <Compile Include="..\..\MediaInfo\StreamWriteDecision.cs" Link="Linked\StreamWriteDecision.cs" />
+    <!-- T03 播放三件套（PlaybackEdge/HalfwayTracker/ProgressRateLimiter/HalfwayThreshold）：零 Emby 依赖 -->
+    <Compile Include="..\..\Events\PlaybackGuards.cs" Link="Linked\PlaybackGuards.cs" />
+    <!-- T03 DTO：System.Serializable 无 Emby 依赖（EventDto.cs 里只有 BCL 引用） -->
+    <Compile Include="..\..\Events\EventDto.cs" Link="Linked\EventDto.cs" />
   </ItemGroup>
 
   <!--

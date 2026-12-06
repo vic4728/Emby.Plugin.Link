@@ -58,6 +58,62 @@
                     <div class="fieldDescription">Series/Season/Episode 条目的事件推送</div>
                 </div>
 
+                <h2>事件上报</h2>
+
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label>
+                        <input type="checkbox" is="emby-checkbox" class="chkEventRelay" />
+                        <span>上报播放与评分事件（EnableEventRelay）</span>
+                    </label>
+                    <div class="fieldDescription">
+                        播放开始/暂停/看完/评分 → VICETK 记录观看历史。关闭后 VICETK 的"继续观看/最近播放"不再更新。
+                    </div>
+                </div>
+
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label>
+                        <input type="checkbox" is="emby-checkbox" class="chkEventRelayAdvanced" />
+                        <span>上报元数据/图片/权限/合集变更（EnableEventRelayAdvanced）</span>
+                    </label>
+                    <div class="fieldDescription">
+                        默认关闭：VICETK 尚未消费这四类事件，开启只会产生无意义的网络请求。等 VICETK 支持后再开。
+                    </div>
+                </div>
+
+                <div class="inputContainer">
+                    <label class="inputLabel" for="numPlaybackRateLimit">同一影片播放进度上报频率上限（次/秒）</label>
+                    <input id="numPlaybackRateLimit" name="numPlaybackRateLimit" type="number" is="emby-input"
+                           class="numPlaybackRateLimit emby-input" label="同一影片播放进度上报频率上限（次/秒）"
+                           min="1" max="60" step="1" />
+                    <div class="fieldDescription">防止快进拖动把 VICETK 打爆。默认 1 足够。</div>
+                </div>
+
+                <div class="inputContainer">
+                    <label class="inputLabel" for="numEventQueueMax">事件重试队列上限（条）</label>
+                    <input id="numEventQueueMax" name="numEventQueueMax" type="number" is="emby-input"
+                           class="numEventQueueMax emby-input" label="事件重试队列上限（条）"
+                           min="100" max="20000" step="100" />
+                    <div class="fieldDescription">VICETK 长时间离线时的内存护栏，超限丢最老。默认 2000。</div>
+                </div>
+
+                <div class="inputContainer">
+                    <label class="inputLabel" for="txtManualEditUaIgnore">手动编辑 UA 排除表（逗号分隔）</label>
+                    <input id="txtManualEditUaIgnore" name="txtManualEditUaIgnore" type="text" is="emby-input"
+                           class="txtManualEditUaIgnore emby-input" label="手动编辑 UA 排除表（逗号分隔）"
+                           placeholder="python-requests,python-urllib,ETK,VICETK,Go-http-client" />
+                    <div class="fieldDescription">
+                        含这些字样的请求不算"用户手动编辑"。改错会把 VICETK 的自动写入误判为人工操作，导致对应影片不再自动刮削。
+                    </div>
+                </div>
+
+                <div class="inputContainer">
+                    <label class="inputLabel" for="numEventRetryInitialMs">事件上报失败重试基础间隔（毫秒）</label>
+                    <input id="numEventRetryInitialMs" name="numEventRetryInitialMs" type="number" is="emby-input"
+                           class="numEventRetryInitialMs emby-input" label="事件上报失败重试基础间隔（毫秒）"
+                           min="500" max="30000" step="500" />
+                    <div class="fieldDescription">指数退避：2s → 4s → 8s → … 封顶 60s。VICETK 恢复后自动续传。默认 2000。</div>
+                </div>
+
                 <h2>高级（Link 2.0）</h2>
 
                 <div class="checkboxContainer checkboxContainer-withDescription">

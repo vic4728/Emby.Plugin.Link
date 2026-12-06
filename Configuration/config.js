@@ -21,6 +21,12 @@ define(['baseView', 'loading', 'globalize'], function (BaseView, loading, global
         page.querySelector('.chkAllowDowngrade').checked = config.AllowStreamDowngrade === true;
         page.querySelector('.chkChineseSearch').checked = config.EnableChineseSearch !== false;
         page.querySelector('.numSearchMaxResults').value = config.ChineseSearchMaxResults || 200;
+        page.querySelector('.chkEventRelay').checked = config.EnableEventRelay !== false;
+        page.querySelector('.chkEventRelayAdvanced').checked = config.EnableEventRelayAdvanced === true;
+        page.querySelector('.numPlaybackRateLimit').value = config.PlaybackRateLimitPerItem || 1;
+        page.querySelector('.numEventQueueMax').value = config.EventQueueMax || 2000;
+        page.querySelector('.txtManualEditUaIgnore').value = config.ManualEditUaIgnore || 'python-requests,python-urllib,ETK,VICETK,Go-http-client';
+        page.querySelector('.numEventRetryInitialMs').value = config.EventRetryInitialMs || 2000;
         loading.hide();
     }
 
@@ -58,6 +64,23 @@ define(['baseView', 'loading', 'globalize'], function (BaseView, loading, global
             }
             if (!config.RestoreConcurrency || config.RestoreConcurrency < 1) {
                 config.RestoreConcurrency = 4;
+            }
+
+            config.EnableEventRelay = page.querySelector('.chkEventRelay').checked;
+            config.EnableEventRelayAdvanced = page.querySelector('.chkEventRelayAdvanced').checked;
+            config.PlaybackRateLimitPerItem = parseInt(page.querySelector('.numPlaybackRateLimit').value, 10);
+            config.EventQueueMax = parseInt(page.querySelector('.numEventQueueMax').value, 10);
+            config.ManualEditUaIgnore = page.querySelector('.txtManualEditUaIgnore').value.trim();
+            config.EventRetryInitialMs = parseInt(page.querySelector('.numEventRetryInitialMs').value, 10);
+
+            if (!config.PlaybackRateLimitPerItem || config.PlaybackRateLimitPerItem < 1) {
+                config.PlaybackRateLimitPerItem = 1;
+            }
+            if (!config.EventQueueMax || config.EventQueueMax < 100) {
+                config.EventQueueMax = 2000;
+            }
+            if (!config.EventRetryInitialMs || config.EventRetryInitialMs < 500) {
+                config.EventRetryInitialMs = 2000;
             }
             // 搜索结果上限：20 起步（低于 20 没意义），NaN/越界回落默认
             if (isNaN(config.ChineseSearchMaxResults) || config.ChineseSearchMaxResults < 20) {

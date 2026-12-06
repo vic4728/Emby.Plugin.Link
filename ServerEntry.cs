@@ -27,6 +27,7 @@ namespace Emby.Plugin.Link
         private LibraryManagerEventsHelper _eventsHelper;
         private ReconcileService _reconcileService;
         private Media.MediaInfoRestoreService _restoreService;
+        private Events.EmbyEventRelay _eventRelay;
         private Search.ChineseSearchService _searchService;
 
         public ServerEntry(
@@ -63,6 +64,7 @@ namespace Emby.Plugin.Link
                 ApplyGuardConfiguration(logger);
                 StartRestoreService(logger);
                 StartChineseSearchService(logger);
+                StartEventRelay(logger);
 
                 if (EnsureHarmonyLoaded(logger))
                 {
@@ -121,6 +123,20 @@ namespace Emby.Plugin.Link
             catch (Exception ex)
             {
                 _logManager.GetLogger(GetType().ToString()).Error("Link: 停止检索服务失败: {0}", ex.Message);
+            }
+
+            try
+            {
+                var relay = _eventRelay;
+                _eventRelay = null;
+                if (relay != null)
+                {
+                    relay.Dispose();
+                }
+            }
+            catch (Exception ex)
+            {
+                _logManager.GetLogger(GetType().ToString()).Error("Link: 停止事件通道失败: {0}", ex.Message);
             }
 
             SingletonManager.Guard.ClearAll();
@@ -206,6 +222,41 @@ namespace Emby.Plugin.Link
             catch (Exception ex)
             {
                 logger.Error("Search: 检索服务启动失败（中文搜索降级为原生 FTS）: {0}", ex);
+            }
+        }
+
+        /// <summary>
+        /// 启动事件通道（T03）。宿主解析任一管理器失败时跳过对应订阅（relay 构造器已判空），
+        /// 全部失败（host null）则整个 relay 跳过——降级不炸纪律。
+        /// </summary>
+        /// <param name="logger">插件日志。</param>
+        private void StartEventRelay(ILogger logger)
+        {
+            try
+            {
+                var sessionManager = HostingHost.Resolve<MediaBrowser.Controller.Session.ISessionManager>();
+                var userDataManager = HostingHost.Resolve<MediaBrowser.Controller.Library.IUserDataManager>();
+                var userManager = HostingHost.Resolve<MediaBrowser.Controller.Library.IUserManager>();
+                var collectionManager = HostingHost.Resolve<MediaBrowser.Controller.Collections.ICollectionManager>();
+
+                if (sessionManager == null && userDataManager == null && userManager == null && collectionManager == null)
+                {
+                    logger.Warn("Link: 事件通道跳过（无法解析任何事件源管理器）");
+                    return;
+                }
+
+                _eventRelay = new Events.EmbyEventRelay(
+                    _libraryManager,
+                    sessionManager,
+                    userDataManager,
+                    userManager,
+                    collectionManager,
+                    _logManager);
+                _eventRelay.Run();
+            }
+            catch (Exception ex)
+            {
+                logger.Error("Link: 事件通道启动失败（事件上报关闭，其余照常）: {0}", ex);
             }
         }
 
