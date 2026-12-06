@@ -6,6 +6,27 @@
 
 ---
 
+## [2026-12-07] feat: 插件承接通知 Emby 更新（refresh-notify 通道）
+
+**改了什么**
+- 新增 `POST /api/link/refresh-notify` 端点（双头鉴权：`X-Emby-Token` + `X-Link-Token`，复制版 CheckToken）
+- `Refresh/RefreshNotifyService` 编排：ResolveByPath → Classify → 刷新 → `MediaInfoRestoreService.Trigger` 回填
+- added 门控：Movie/Episode（Leaf）刷单条目；Series/Season/Folder/null 刷所属 CollectionFolder 整库
+- deleted 只删条目：`DeleteItem(DeleteFileLocation=false)`，绝不连磁盘目录一起删
+- 库级刷新走 `IProviderManager.QueueRefresh` + `Recursive`（4.10 才有的属性，反射运行期设置），等价 HTTP `?Recursive=true`
+- 刷新选项构造改 `new DirectoryService(IFileSystem)`（4.10 SimpleInjector 不注册 IDirectoryService）
+
+**为什么改**
+- 把「VICETK 通知 Emby 更新」从 VICETK 直连 Emby API 演进为插件在 Emby 进程内承接，删除场景从根上消除「Emby 连目录一起删」的历史坑
+
+**怎么验证**
+- `dotnet test` 126 全过
+- 真机 4.10.2 联调：叶子新增回填（7 轨）、库级回填（整树递归）、删除只删条目（strm 文件仍在）、D-1 递归扫库（新增 strm 被扫进库）均验证通过
+
+**影响范围**：VICETK 侧需配合部署（link_refresh/link_token + 挂载 `/opt/link-service/state.json:ro`）；直连 fallback 路径完整保留
+
+---
+
 ## [2026-12-05] infra: VICETK 项目定位澄清 + fork 上游同步
 
 **改了什么**
