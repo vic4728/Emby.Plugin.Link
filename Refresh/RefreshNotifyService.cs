@@ -182,7 +182,7 @@ namespace Emby.Plugin.Link.Refresh
                 return result;
             }
 
-            RefreshEntry(library, item.ReScrape);
+            RefreshLibrary(library, item.ReScrape);
             if (item.RestoreMedia)
             {
                 ScheduleRestore(library.InternalId, true);
@@ -218,8 +218,26 @@ namespace Emby.Plugin.Link.Refresh
             return RefreshResolver.ResolveByPath(_libraryManager, item.Path);
         }
 
-        /// <summary>刷新执行（两档模式），fire-and-forget 对齐 <see cref="Controllers.LinkController.RefreshItem"/>。</summary>
+        /// <summary>叶子刷新（Movie/Episode）：单条目 <c>RefreshFullItem</c>，无需递归。</summary>
         private void RefreshEntry(BaseItem item, bool reScrape)
+        {
+            RefreshItem(item, reScrape, recursive: false);
+        }
+
+        /// <summary>
+        /// 库级刷新（CollectionFolder）：走 <c>QueueRefresh</c> + <c>Recursive=true</c>。
+        ///
+        /// D-1 真机核实结论（2026-12-07）：进程内 <c>RefreshFullItem(CollectionFolder)</c> 不递归——
+        /// 新增 strm 无法被扫进库；而 HTTP <c>POST /Items/{libId}/Refresh?Recursive=true</c>（内部即
+        /// <c>QueueRefresh</c> + Recursive）能发现新文件。故库级刷新改走 QueueRefresh 对齐 HTTP 语义。
+        /// </summary>
+        private void RefreshLibrary(BaseItem collectionFolder, bool reScrape)
+        {
+            RefreshItem(collectionFolder, reScrape, recursive: true);
+        }
+
+        /// <summary>统一刷新入口：解析 provider + 构造选项 + 排入后台执行。</summary>
+        private void RefreshItem(BaseItem item, bool reScrape, bool recursive)
         {
             if (item == null)
             {
@@ -239,7 +257,7 @@ namespace Emby.Plugin.Link.Refresh
             MetadataRefreshOptions refreshOptions;
             try
             {
-                refreshOptions = BuildRefreshOptions(reScrape);
+                refreshOptions = BuildRefreshOptions(reScrape, recursive);
             }
             catch (Exception ex)
             {
@@ -249,6 +267,28 @@ namespace Emby.Plugin.Link.Refresh
 
             var itemId = item.InternalId;
             SingletonManager.SuppressEvents = true;
+
+            if (recursive)
+            {
+                // QueueRefresh(long, MetadataRefreshOptions, RefreshPriority) 同步返回，无需 await。
+                Task.Run(() =>
+                {
+                    try
+                    {
+                        providerManager.QueueRefresh(itemId, refreshOptions, RefreshPriority.High);
+                    }
+                    catch (Exception ex)
+                    {
+                        Error("LinkRefreshNotify: 库级刷新失败 {0}: {1}", itemId, ex.Message);
+                    }
+                    finally
+                    {
+                        SingletonManager.SuppressEvents = false;
+                    }
+                });
+                return;
+            }
+
             Task.Run(async () =>
             {
                 try
@@ -271,8 +311,9 @@ namespace Emby.Plugin.Link.Refresh
         /// （对齐 Emby 核心 <c>ItemRefreshService.QueueRefresh</c> 的直构方式）。
         /// </summary>
         /// <param name="reScrape">true=FullRefresh+ReplaceAllMetadata 重刮；false=Default 重扫读 NFO。</param>
+        /// <param name="recursive">库级刷新是否递归扫库（对齐 HTTP ?Recursive=true）。</param>
         /// <returns>刷新选项。</returns>
-        private static MetadataRefreshOptions BuildRefreshOptions(bool reScrape)
+        private static MetadataRefreshOptions BuildRefreshOptions(bool reScrape, bool recursive)
         {
             var fileSystem = HostingHost.Resolve<IFileSystem>();
             var directoryService = new DirectoryService(fileSystem);
@@ -280,6 +321,14 @@ namespace Emby.Plugin.Link.Refresh
             {
                 EnableRemoteContentProbe = false
             };
+
+            // Recursive 是 4.10 才加入 MetadataRefreshOptions 的属性（4.8.5 编译期 SDK 没有），
+            // 用反射在运行期设置：4.10 上生效（库级刷新递归扫库，等价 HTTP ?Recursive=true），
+            // 4.8.5 上属性不存在则静默跳过。
+            if (recursive)
+            {
+                TrySetRecursive(refreshOptions);
+            }
 
             if (reScrape)
             {
@@ -295,6 +344,23 @@ namespace Emby.Plugin.Link.Refresh
             }
 
             return refreshOptions;
+        }
+
+        /// <summary>运行期设置 <c>MetadataRefreshOptions.Recursive</c>（4.10 才有，反射兜底）。</summary>
+        private static void TrySetRecursive(MetadataRefreshOptions options)
+        {
+            try
+            {
+                var prop = options.GetType().GetProperty("Recursive");
+                if (prop != null && prop.CanWrite && prop.PropertyType == typeof(bool))
+                {
+                    prop.SetValue(options, true);
+                }
+            }
+            catch (Exception)
+            {
+                // 属性不存在（4.8.5）或设置失败：不阻断刷新主链路
+            }
         }
 
         /// <summary>回填调度：复用 <see cref="MediaInfoRestoreService.Trigger"/>，不重写回填管线。</summary>
