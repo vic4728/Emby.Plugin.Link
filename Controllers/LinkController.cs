@@ -170,7 +170,62 @@ namespace Emby.Plugin.Link.Controllers
                 }
             });
 
+            // QA-01：受理成功后必须调度回填。本指令的 RefreshFullItem(ReplaceAllMetadata=true)
+            // 对 strm 条目会清空媒体流；Harmony 拦截器（RefreshItemInterceptor）只拦 HTTP 的
+            // ItemRefreshService.Post，进程内直调不经过它 → 回填服务收不到任何信号，
+            // 清完的流 >10 分钟不会恢复（QA 真机 6016 实证）。这里对齐 refresh-notify 路径
+            // （RefreshNotifyService.ScheduleRestore）补 Trigger。
+            ScheduleRestoreAfterRefresh(item);
+
             return new LinkStatusDto { Status = "refreshing", ItemId = itemId };
+        }
+
+        /// <summary>
+        /// 刷新受理后调度回填（QA-01）。门控矩阵抽在 <see cref="RefreshRestoreDecision.Decide"/>
+        /// （纯函数，离线钉死）：Movie/Episode → tree=false（3s 单条目）；Series/Season/Folder/… →
+        /// tree=true（12s 整树）；其余类型不调度。
+        ///
+        /// **时序说明（为什么 Trigger 放在 Task.Run 外、立刻调）**：
+        /// 回填服务是 late-wins 排队（<see cref="Media.MediaInfoRestoreService"/>：同 item
+        /// 新请求取消旧请求），且延迟 3s/12s 是「刷新已清流、轨道空窗口」的设计值。
+        /// Trigger 立刻调用只负责**占位排队**：睡眠从 3s/12s 起算，而上面的刷新是异步的
+        /// （几百 ms 内开始跑）。若刷新恰好拖过延迟窗口，回填会在旧（空）轨道上跑一次、
+        /// 拿到 unchanged/first-write 结果——之后任何一次再触发都会重排（late-wins 不怕重复）。
+        /// 刷新先完成、延迟后到点是常态路径；反向竞态的概率极低且自愈（下轮刷新/回填重排）。
+        /// 换句话说：**宁早勿漏**——漏了就是 QA-01 的「永久清空」，早了最多多跑一次幂等回填。
+        /// </summary>
+        /// <param name="item">待刷新条目（已解析，非 null）。</param>
+        private void ScheduleRestoreAfterRefresh(MediaBrowser.Controller.Entities.BaseItem item)
+        {
+            var restore = SingletonManager.Restore;
+            if (restore == null)
+            {
+                return; // 回填服务未启动（VICETK 未配置等）：静默跳过，与 refresh-notify 同语义
+            }
+
+            var decision = RefreshRestoreDecision.Decide(item);
+            if (!decision.Item1)
+            {
+                _logger.Info("Link: refresh 指令条目类型不回填 {0} itemId={1}", item.GetType().Name, item.InternalId);
+                return;
+            }
+
+            var tree = decision.Item2;
+            try
+            {
+                if (restore.Trigger(item.InternalId, tree))
+                {
+                    _logger.Info(
+                        "Link: refresh 指令已调度回填 itemId={0} tree={1}（刷新清流后 {2}s 内补回）",
+                        item.InternalId,
+                        tree,
+                        tree ? Media.MediaInfoRestoreService.DefaultRootDelaySeconds : Media.MediaInfoRestoreService.DefaultEpisodeDelaySeconds);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.Error("Link: refresh 指令回填调度失败 itemId={0}: {1}", item.InternalId, ex.Message);
+            }
         }
     }
 }

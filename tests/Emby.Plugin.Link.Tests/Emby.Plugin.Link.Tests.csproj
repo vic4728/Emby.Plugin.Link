@@ -49,6 +49,9 @@
          同文件引用了 LinkMediaStreamDto（MapStreams），一并链接其唯一定义处 MediaInfoTarget.cs（纯 BCL 依赖）。 -->
     <Compile Include="..\..\MediaInfo\MediaStreamMapper.cs" Link="Linked\MediaStreamMapper.cs" />
     <Compile Include="..\..\MediaInfo\MediaInfoTarget.cs" Link="Linked\MediaInfoTarget.cs" />
+    <!-- QA-01：refresh 指令回填调度门控矩阵（Decide 纯函数）：依赖 MediaBrowser.Controller 的 BaseItem 家族
+         （经 MediaBrowser.Server.Core 传递引用可用），零 Emby.Api 依赖，源码链接进测试进程。 -->
+    <Compile Include="..\..\Controllers\RefreshRestoreDecision.cs" Link="Linked\RefreshRestoreDecision.cs" />
   </ItemGroup>
 
   <!--
