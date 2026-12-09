@@ -182,15 +182,28 @@ namespace Emby.Plugin.Link.Refresh
                 return result;
             }
 
-            RefreshLibrary(library, item.ReScrape);
+            // 新增发现只报告原始路径，禁止升级为媒体库递归刷新。
+            var monitor = HostingHost.Resolve<ILibraryMonitor>();
+            if (monitor == null)
+            {
+                result.Status = StatusNotFound;
+                result.Reason = "path-monitor-unavailable";
+                return result;
+            }
+            monitor.ReportFileSystemChanged(item.Path);
             if (item.RestoreMedia)
             {
-                ScheduleRestore(library.InternalId, true);
+                // 库级扫描只负责发现内容；不能把一次新增升级成整库媒体信息探测。
+                var restore = SingletonManager.Restore;
+                if (restore != null)
+                {
+                    restore.TrackAddedPath(item.Path);
+                }
             }
 
-            result.Status = StatusLibraryRefresh;
+            result.Status = StatusScheduled;
             result.ItemId = library.Id.ToString("N");
-            result.Reason = "root-refresh";
+            result.Reason = "path-change";
             return result;
         }
 

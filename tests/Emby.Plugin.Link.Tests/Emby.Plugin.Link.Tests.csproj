@@ -39,6 +39,7 @@
     <!-- 刷新通知纯解析助手（路径前缀/门控/删除决策）：依赖 MediaBrowser.Controller + MediaInfoRestoreKind，
          后者已在上方链接，前者经 MediaBrowser.Server.Core 传递引用可用，源码链接进测试进程。 -->
     <Compile Include="..\..\Refresh\RefreshResolver.cs" Link="Linked\RefreshResolver.cs" />
+    <Compile Include="..\..\MediaInfo\AddedPathRestoreTracker.cs" Link="Linked\AddedPathRestoreTracker.cs" />
     <!-- T04 图片纯逻辑核心（打分/占位URL/downloadLimit/嗅探/host提取）：零 Emby 依赖。
          注意 VicetkImageProvider.cs 与 VicetkImagePolicy.cs 依赖 MediaBrowser.Controller，
          不能源码链接——它们只是对 ImageCore 的胶水委托。 -->

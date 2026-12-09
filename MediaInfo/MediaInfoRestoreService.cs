@@ -61,6 +61,9 @@ namespace Emby.Plugin.Link.Media
         private readonly ConcurrentDictionary<long, CancellationTokenSource> _pending =
             new ConcurrentDictionary<long, CancellationTokenSource>();
 
+        private readonly ConcurrentDictionary<string, byte> _addedPaths =
+            new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+
         private readonly CancellationTokenSource _life = new CancellationTokenSource();
 
         private bool _started;
@@ -217,6 +220,90 @@ namespace Emby.Plugin.Link.Media
 
             var delay = tree ? GetRootDelaySeconds() : GetEpisodeDelaySeconds();
             return Schedule(itemId, delay, tree);
+        }
+
+        /// <summary>库扫描用于发现新增内容，回填只观察通知中的路径，最长等待十分钟。</summary>
+        public bool TrackAddedPath(string path)
+        {
+            if (_disposed || _libraryManager == null || string.IsNullOrWhiteSpace(path) ||
+                string.IsNullOrWhiteSpace(GetVicetkUrl()))
+            {
+                return false;
+            }
+
+            path = path.Trim().Replace('\\', '/');
+            if (path.Length > 1)
+            {
+                path = path.TrimEnd('/');
+            }
+            if (!_addedPaths.TryAdd(path, 0))
+            {
+                return true;
+            }
+
+            var targetPath = path;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    Info("回填：等待新增路径入库 path={0}", targetPath);
+                    await Task.Delay(TimeSpan.FromSeconds(GetRootDelaySeconds()), _life.Token).ConfigureAwait(false);
+                    var count = await AddedPathRestoreTracker.RunAsync(targetPath, QueryAddedLeaves,
+                        id => Trigger(id, false), 120, TimeSpan.FromSeconds(5), _life.Token).ConfigureAwait(false);
+                    if (count == 0)
+                    {
+                        Warn("回填：新增路径等待超时，未找到可回填影片/分集 path={0}", targetPath);
+                    }
+                    else
+                    {
+                        Info("回填：新增路径跟踪结束，已调度 {0} 条 path={1}", count, targetPath);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    // 卸载时取消路径等待。
+                }
+                catch (Exception ex)
+                {
+                    Error("回填：新增路径跟踪失败 path={0}: {1}", targetPath, ex);
+                }
+                finally
+                {
+                    byte ignored;
+                    _addedPaths.TryRemove(targetPath, out ignored);
+                }
+            });
+            return true;
+        }
+
+        private IEnumerable<BaseItem> QueryAddedLeaves(string path)
+        {
+            var exact = _libraryManager.GetItemList(new InternalItemsQuery
+            {
+                Path = path,
+                IncludeItemTypes = new[] { "Movie", "Episode" }
+            });
+            if (exact != null)
+            {
+                foreach (var item in exact)
+                {
+                    yield return item;
+                }
+            }
+
+            // 查询条件下推，只查新增目录，不读取整个媒体库再过滤。
+            var children = _libraryManager.GetItemList(new InternalItemsQuery
+            {
+                PathStartsWith = path.TrimEnd('/') + "/",
+                IncludeItemTypes = new[] { "Movie", "Episode" }
+            });
+            if (children != null)
+            {
+                foreach (var item in children)
+                {
+                    yield return item;
+                }
+            }
         }
 
         /// <summary>
