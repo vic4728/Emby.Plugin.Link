@@ -43,6 +43,7 @@
   <ItemGroup>
     <None Remove="Configuration\configPage.html" />
     <None Remove="Configuration\config.js" />
+    <None Remove="Configuration\libraryCopy.js" />
   </ItemGroup>
 
   <!-- tests/ 下是独立的 xunit 工程、tools/ 下是独立的离线 IL 探针工程：
@@ -60,6 +61,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Configuration\configPage.html" />
     <EmbeddedResource Include="Configuration\config.js" />
+    <EmbeddedResource Include="Configuration\libraryCopy.js" />
     <!-- 0Harmony 以嵌入资源随插件走：Emby 用 Assembly.Load(byte[]) 装载插件，
          Assembly.Location 不可用，运行期只能从资源流里取。 -->
     <EmbeddedResource Include="$(PkgLib_Harmony)\lib\net8.0\0Harmony.dll"

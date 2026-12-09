@@ -65,6 +65,7 @@ namespace Emby.Plugin.Link
                 StartRestoreService(logger);
                 StartChineseSearchService(logger);
                 StartEventRelay(logger);
+                LibraryCopyShortcutInstaller.Install(logger);
 
                 if (EnsureHarmonyLoaded(logger))
                 {
